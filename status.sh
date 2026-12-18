@@ -153,6 +153,8 @@ section "Live checks (best-effort — failures here don't fail this script)"
 if command -v curl >/dev/null 2>&1; then
   BACKEND_PING="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://${BACKEND_DOMAIN}/ping" 2>/dev/null || echo "unreachable")"
   row "GET https://${BACKEND_DOMAIN}/ping" "$BACKEND_PING"
+  BACKEND_READY="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://${BACKEND_DOMAIN}/ready" 2>/dev/null || echo "unreachable")"
+  row "GET https://${BACKEND_DOMAIN}/ready (503 = no database)" "$BACKEND_READY"
   FRONTEND_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "https://${FRONTEND_DOMAIN}/" 2>/dev/null || echo "unreachable")"
   row "GET https://${FRONTEND_DOMAIN}/" "$FRONTEND_STATUS"
 else

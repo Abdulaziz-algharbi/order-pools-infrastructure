@@ -164,19 +164,16 @@ echo "--- Starting the container (replaces the running one, if any) ---"
 # that are no longer in the file.
 docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
 
-echo "--- Waiting for the app to answer locally on :${BACKEND_PORT}/ping ---"
-# 30 attempts * 3s = ~90s. order-pools-backend/src/server.ts starts the
-# HTTP server only AFTER its MongoDB connection attempt settles (it
-# doesn't block on success, but it does wait for the promise to either
-# resolve or reject first) — and Mongoose's default connection timeout
-# is 30s. A budget close to 30s here is a near-tie against that timeout:
-# any time Atlas is briefly unreachable (a fresh instance's IP not yet
-# in Atlas's Network Access list, a transient blip, ...), the health
-# check loses the race and wrongly reports the deploy as failed even
-# though the app comes up fine a few seconds later. 90s gives real
-# margin above the 30s worst case.
+echo "--- Waiting for the app to be ready on :${BACKEND_PORT}/ready ---"
+# /ready, not /ping: /ready is 200 only once MongoDB is connected, so a
+# release that can't reach its database fails here and is never recorded
+# as good. order-pools-backend/src/server.ts starts the HTTP server only
+# after connecting; if it can't within Mongoose's 30s timeout it exits(1)
+# and Docker restarts it (restart: unless-stopped). 30 attempts * 3s =
+# ~90s leaves room for a briefly unreachable Atlas (a fresh instance's IP
+# not yet on the allow-list, a transient blip) to come good on a retry.
 for i in $(seq 1 30); do
-  if curl -fsS "http://localhost:${BACKEND_PORT}/ping" >/dev/null; then
+  if curl -fsS "http://localhost:${BACKEND_PORT}/ready" >/dev/null; then
     echo "Health check passed."
     break
   fi

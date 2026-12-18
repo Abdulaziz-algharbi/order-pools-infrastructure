@@ -29,18 +29,23 @@ TG_NAME="${PROJECT}-${ENVIRONMENT}-backend-tg"
 # --- What a target group is, and why the health check matters --------
 # A target group is the ALB's list of "where do I actually send traffic"
 # plus the rule for deciding whether each target is currently healthy
-# enough to receive it. `/ping` (mounted directly on the Express app,
-# not under /api — see order-pools-backend/src/app.ts) is used here
-# rather than a path under /api/v1, matching how the old nginx setup
-# already relied on that same endpoint for its own Docker HEALTHCHECK.
+# enough to receive it. `/ready` (mounted directly on the Express app,
+# not under /api — see order-pools-backend/src/app.ts) answers 200 only
+# while the app's MongoDB connection is up, so a target that can't reach
+# its database stops getting traffic. (`/ping` only says the process is
+# alive: it would pass with no database.)
+HEALTH_CHECK_PATH=/ready
 log_info "Checking for an existing target group ${TG_NAME}..."
 TG_ARN="$(aws elbv2 describe-target-groups --names "$TG_NAME" \
   --query 'TargetGroups[0].TargetGroupArn' --output text 2>/dev/null || true)"
 
 if [[ -n "$TG_ARN" && "$TG_ARN" != "None" ]]; then
   log_info "Found existing target group: ${TG_ARN} — reusing it."
+  # An older group may still check /ping: setting the path is idempotent.
+  aws elbv2 modify-target-group --target-group-arn "$TG_ARN" \
+    --health-check-path "$HEALTH_CHECK_PATH" >/dev/null
 else
-  log_info "Creating target group ${TG_NAME} (HTTP:${BACKEND_PORT}, health check /ping)..."
+  log_info "Creating target group ${TG_NAME} (HTTP:${BACKEND_PORT}, health check ${HEALTH_CHECK_PATH})..."
   TG_ARN="$(aws elbv2 create-target-group \
     --name "$TG_NAME" \
     --protocol HTTP \
@@ -48,7 +53,7 @@ else
     --vpc-id "$VPC_ID" \
     --target-type instance \
     --health-check-protocol HTTP \
-    --health-check-path /ping \
+    --health-check-path "$HEALTH_CHECK_PATH" \
     --health-check-interval-seconds 15 \
     --health-check-timeout-seconds 5 \
     --healthy-threshold-count 2 \

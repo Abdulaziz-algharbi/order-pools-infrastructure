@@ -140,7 +140,7 @@ The backend ships as a **Docker image** built from `order-pools-backend/Dockerfi
    - writes `/opt/order-pool-backend/shared/.env` from SSM Parameter Store;
    - seeds the admins in a throwaway container of the new image;
    - writes `/opt/order-pool-backend/compose.yml` and runs `docker compose up -d`, which replaces the running container;
-   - checks `/ping` locally for up to ~90s and records the tag in `/opt/order-pool-backend/deployed-tags`;
+   - checks `/ready` (200 only once MongoDB is connected) locally for up to ~90s and records the tag in `/opt/order-pool-backend/deployed-tags`;
    - prunes old images, keeping the 3 most recently deployed.
 4. Polls the ALB target group until it reports healthy.
 

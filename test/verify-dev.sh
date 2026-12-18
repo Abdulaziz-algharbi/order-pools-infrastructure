@@ -177,7 +177,7 @@ TG_ARN="$(get_output "$ENVIRONMENT" backend/target-group-arn)"
 check_nonempty "Target group recorded" "$TG_ARN"
 if [[ -n "$TG_ARN" && "$TG_ARN" != "None" ]]; then
   HEALTH_PATH="$(aws elbv2 describe-target-groups --target-group-arns "$TG_ARN" --query 'TargetGroups[0].HealthCheckPath' --output text 2>/dev/null || echo "")"
-  check_eq "Target group health check path is /ping" "$HEALTH_PATH" "/ping"
+  check_eq "Target group health check path is /ready" "$HEALTH_PATH" "/ready"
   TARGET_HEALTH="$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --query 'TargetHealthDescriptions[0].TargetHealth.State' --output text 2>/dev/null || echo "")"
   check_eq "Registered target is healthy" "$TARGET_HEALTH" "healthy"
 fi
@@ -249,6 +249,8 @@ if command -v curl >/dev/null 2>&1; then
   check_eq "GET https://${BACKEND_DOMAIN}/ping returns 200" "$BACKEND_CODE" "200"
   BACKEND_BODY="$(curl -s --max-time 10 "https://${BACKEND_DOMAIN}/ping" 2>/dev/null || echo "")"
   check_eq "Backend /ping response body is 'pong'" "$BACKEND_BODY" "pong"
+  READY_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${BACKEND_DOMAIN}/ready" 2>/dev/null || echo "000")"
+  check_eq "GET https://${BACKEND_DOMAIN}/ready returns 200 (database connected)" "$READY_CODE" "200"
 
   FRONTEND_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${FRONTEND_DOMAIN}/" 2>/dev/null || echo "000")"
   check_eq "GET https://${FRONTEND_DOMAIN}/ returns 200" "$FRONTEND_CODE" "200"
