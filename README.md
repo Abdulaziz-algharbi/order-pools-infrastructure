@@ -310,6 +310,19 @@ Rough total for a `dev` environment left running continuously: **~$45-50/month**
 - **Single EC2 instance, in-place restart deploys.** No blue/green, no canary, no ASG — a deliberate, discussed trade-off for this project's current dev/demo stage (see [Backend deployment](#8-backend-deployment)). A failed deploy is a full outage on that one target until `rollback-backend.sh` runs; there is no redundancy to fail over to today.
 - **`destroy.sh`'s bucket-emptying policy is irreversible by design** — see [Destroying environments](#16-destroying-environments).
 
+### Planned: protection against abusive traffic and surprise bills (not built yet)
+
+Decided 2026-12-21 for the initial cloud version: enough to keep malicious traffic (e.g. scripts browsing `GET /pools`) from exhausting the system, without over-engineering. At this stage an unexpected AWS bill is a bigger risk than downtime.
+
+- **Billing alarm first.** An AWS Budgets monthly cost budget with email alerts (e.g. at 50%, 80% and 100% of actual spend, and at 100% of *forecasted* spend), plus Cost Anomaly Detection. Both are free at this scale. Budgets is simpler than a CloudWatch billing alarm, which needs "Receive Billing Alerts" turned on and lives only in `us-east-1`.
+- **CloudFront in front of the API too** (today it fronts only the frontend; the API goes straight to the ALB). Shield Standard is automatic and free for every AWS account, and already covers the ALB; what CloudFront adds is absorbing network floods at the edge, before they reach the ALB and the one EC2 instance, and the option of caching anonymous reads later. When adding it:
+  - Restrict the ALB security group's inbound rule to CloudFront's managed prefix list (`com.amazonaws.global.cloudfront.origin-facing`). Otherwise anyone can skip CloudFront and hit the ALB directly.
+  - Change the backend's `app.set('trust proxy', 1)` to `2` (CloudFront + ALB). Otherwise every client looks like a CloudFront edge IP to Express, and the per-IP rate limits (backend `rate-limit.middleware.ts`) would lump everyone together.
+  - Default to the `CachingDisabled` cache policy and the `AllViewer` origin request policy for the API (auth is cookies + the `X-XSRF-TOKEN` header, and every query string matters). Cache nothing until a route is deliberately chosen.
+  - The API's certificate for CloudFront must be in `us-east-1` (same rule as the frontend's, see [TLS](#12-tls)), and `api.<domain>` moves from the ALB alias to the distribution.
+- **WAF skipped for now** (it has a monthly cost per web ACL and rule). Until then, rate limiting lives in the backend: per-IP/per-user limits on auth, upload signatures and the webhook, and a per-account lockout after failed logins.
+- **Capped page size and indexes on the browse endpoint** are a backend task (see its refactor plan): today `GET /pools` returns every matching pool when `page`/`limit` are omitted, which is what the frontend does.
+
 ## 19. Email (AWS SES)
 
 The backend sends email (today: email-verification links, see `order-pools-backend`'s `auth/email-verification.ts`) with nodemailer over SMTP. In AWS that's **Amazon SES's SMTP interface**, set up by two scripts in `email/`. `deploy.sh` doesn't run them itself, but `deploy-apps.sh` (its last step) runs the first, since `destroy.sh` deletes the SMTP user it creates; the second is a request reviewed by a person at AWS, run once by hand.
