@@ -1,0 +1,37 @@
+# Checks the scripts on every push, without AWS: no credentials, no
+# `environment:`, read-only permissions. It deploys nothing (see README §9
+# for why provisioning stays manual).
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux is where the deploy script runs (the instance, GitHub's
+        # runners); macOS is where deploy.sh is run by hand, with bash 3.2.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the linters
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            brew install shellcheck actionlint
+          else
+            sudo apt-get update -qq && sudo apt-get install -y -qq xxd shellcheck
+            # On PATH as a small wrapper around its Docker image.
+            # shellcheck disable=SC2016
+            printf '#!/bin/sh\nexec docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7 "$@"\n' \
+              | sudo tee /usr/local/bin/actionlint > /dev/null
+            sudo chmod +x /usr/local/bin/actionlint
+          fi
+
+      - run: ./test/offline.sh

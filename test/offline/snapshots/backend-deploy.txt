@@ -1,0 +1,19 @@
+aws[-] sts get-caller-identity
+aws[-] sts get-caller-identity --output json
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/instance-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/target-group-arn --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/ecr-repository-name --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/ecr-repository-uri --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/log-group-name --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameters-by-path --path /order-pool/dev/backend/ --query 'length(Parameters)' --output text
+aws[eu-north-1] ecr describe-images --repository-name order-pool-dev-backend --image-ids imageTag=52a4e58681f237895060c13607af970cf13e08a9
+docker build --platform linux/amd64 -t 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:52a4e58681f237895060c13607af970cf13e08a9 <world>/backend
+aws[eu-north-1] ecr get-login-password
+docker login --username AWS --password-stdin 111122223333.dkr.ecr.eu-north-1.amazonaws.com
+docker push 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:52a4e58681f237895060c13607af970cf13e08a9
+aws[eu-north-1] ssm send-command --instance-ids i-0fake --document-name AWS-RunShellScript --comment 'order-pool dev backend deploy 52a4e58681f2' --parameters '<script>' --query Command.CommandId --output text
+aws[eu-north-1] ssm get-command-invocation --command-id cmd-0fake --instance-id i-0fake --query Status --output text
+aws[eu-north-1] ssm get-command-invocation --command-id cmd-0fake --instance-id i-0fake --query StandardOutputContent --output text
+aws[eu-north-1] ssm get-command-invocation --command-id cmd-0fake --instance-id i-0fake --query StandardErrorContent --output text
+aws[eu-north-1] elbv2 describe-target-health --target-group-arn arn:tg/fake --targets Id=i-0fake --query 'TargetHealthDescriptions[0].TargetHealth.State' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/last-release-id --type String --value 52a4e58681f237895060c13607af970cf13e08a9 --overwrite --output json

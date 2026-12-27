@@ -12,6 +12,10 @@ environments/*/outputs.env
 # backend/env-to-ssm.sh, and NEVER committed. Only the .example template
 # (with blank values) is tracked.
 config/*.secrets.env
+# Copies and editor backups of them too, but not the template.
+config/*.secrets.env*
+config/*.local.env*
+!config/*.secrets.env.example
 
 # Anything generated locally while testing
 *.pem

@@ -1,0 +1,21 @@
+name: order-pool-backend
+services:
+  api:
+    image: 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:aaa
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: <world>/opt/order-pool-backend/shared/.env
+        format: raw
+    environment:
+      PORT: "8000"
+    restart: unless-stopped
+    stop_grace_period: 10s
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: eu-north-1
+        awslogs-group: /order-pool/dev/backend
+        awslogs-stream: api-<time>-aaa
+        mode: non-blocking
+        max-buffer-size: 4m

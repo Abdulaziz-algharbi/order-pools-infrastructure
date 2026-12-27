@@ -1,0 +1,180 @@
+aws[-] sts get-caller-identity
+aws[-] sts get-caller-identity --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-vpcs --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev --query 'Vpcs[0].VpcId' --output text
+aws[eu-north-1] ec2 create-vpc --cidr-block 10.20.0.0/16 --tag-specifications '[ { "ResourceType": "vpc", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-vpc" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query Vpc.VpcId --output text
+aws[eu-north-1] ec2 modify-vpc-attribute --vpc-id vpc-0fake --enable-dns-support Value=true
+aws[eu-north-1] ec2 modify-vpc-attribute --vpc-id vpc-0fake --enable-dns-hostnames Value=true
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/vpc-id --type String --value vpc-0fake --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-availability-zones --filters Name=region-name,Values=eu-north-1 Name=zone-type,Values=availability-zone --query 'AvailabilityZones[].ZoneName' --output text
+aws[eu-north-1] ec2 describe-subnets --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-public-1 --query 'Subnets[0].SubnetId' --output text
+aws[eu-north-1] ec2 create-subnet --vpc-id vpc-0fake --cidr-block 10.20.0.0/24 --availability-zone eu-north-1a --tag-specifications '[ { "ResourceType": "subnet", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-public-1" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query Subnet.SubnetId --output text
+aws[eu-north-1] ec2 modify-subnet-attribute --subnet-id subnet-10200024 --map-public-ip-on-launch
+aws[eu-north-1] ec2 describe-subnets --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-public-2 --query 'Subnets[0].SubnetId' --output text
+aws[eu-north-1] ec2 create-subnet --vpc-id vpc-0fake --cidr-block 10.20.1.0/24 --availability-zone eu-north-1b --tag-specifications '[ { "ResourceType": "subnet", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-public-2" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query Subnet.SubnetId --output text
+aws[eu-north-1] ec2 modify-subnet-attribute --subnet-id subnet-10201024 --map-public-ip-on-launch
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-subnet-1-id --type String --value subnet-10200024 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-subnet-2-id --type String --value subnet-10201024 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/az-1 --type String --value eu-north-1a --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/az-2 --type String --value eu-north-1b --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-internet-gateways --filters Name=attachment.vpc-id,Values=vpc-0fake --query 'InternetGateways[0].InternetGatewayId' --output text
+aws[eu-north-1] ec2 create-internet-gateway --tag-specifications '[ { "ResourceType": "internet-gateway", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-igw" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query InternetGateway.InternetGatewayId --output text
+aws[eu-north-1] ec2 attach-internet-gateway --internet-gateway-id igw-0fake --vpc-id vpc-0fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/igw-id --type String --value igw-0fake --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-route-tables --filters Name=tag:Name,Values=order-pool-dev-public-rt Name=vpc-id,Values=vpc-0fake --query 'RouteTables[0].RouteTableId' --output text
+aws[eu-north-1] ec2 create-route-table --vpc-id vpc-0fake --tag-specifications '[ { "ResourceType": "route-table", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-public-rt" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query RouteTable.RouteTableId --output text
+aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Routes[?DestinationCidrBlock=='0.0.0.0/0'])' --output text
+aws[eu-north-1] ec2 create-route --route-table-id rtb-0fake --destination-cidr-block 0.0.0.0/0 --gateway-id igw-0fake
+aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Associations[?SubnetId=='subnet-10200024'])' --output text
+aws[eu-north-1] ec2 associate-route-table --route-table-id rtb-0fake --subnet-id subnet-10200024
+aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Associations[?SubnetId=='subnet-10201024'])' --output text
+aws[eu-north-1] ec2 associate-route-table --route-table-id rtb-0fake --subnet-id subnet-10201024
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-route-table-id --type String --value rtb-0fake --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-security-groups --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-alb-sg --query 'SecurityGroups[0].GroupId' --output text
+aws[eu-north-1] ec2 create-security-group --group-name order-pool-dev-alb-sg --description 'ALB - public HTTPS/HTTP' --vpc-id vpc-0fake --tag-specifications '[ { "ResourceType": "security-group", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-alb-sg" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query GroupId --output text
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-alb-sg --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`80`])' --output text
+aws[eu-north-1] ec2 authorize-security-group-ingress --group-id sg-order-pool-dev-alb-sg --protocol tcp --port 80 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-alb-sg --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`443`])' --output text
+aws[eu-north-1] ec2 authorize-security-group-ingress --group-id sg-order-pool-dev-alb-sg --protocol tcp --port 443 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-backend-sg --query 'SecurityGroups[0].GroupId' --output text
+aws[eu-north-1] ec2 create-security-group --group-name order-pool-dev-backend-sg --description 'Backend EC2 - ALB-only inbound, package-mgmt/Atlas/DNS outbound' --vpc-id vpc-0fake --tag-specifications '[ { "ResourceType": "security-group", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-backend-sg" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query GroupId --output text
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`8000`])' --output text
+aws[eu-north-1] ec2 authorize-security-group-ingress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 8000 --source-group sg-order-pool-dev-alb-sg
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?IpProtocol=='-1'])' --output text
+aws[eu-north-1] ec2 revoke-security-group-egress --group-id sg-order-pool-dev-backend-sg --ip-permissions 'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]'
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`443` && IpProtocol=='tcp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 443 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`80` && IpProtocol=='tcp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 80 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`27017` && IpProtocol=='tcp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 27017 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`587` && IpProtocol=='tcp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 587 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`53` && IpProtocol=='tcp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol tcp --port 53 --cidr 10.20.0.0/16
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-order-pool-dev-backend-sg --query 'length(SecurityGroups[0].IpPermissionsEgress[?ToPort==`53` && IpProtocol=='udp'])' --output text
+aws[eu-north-1] ec2 authorize-security-group-egress --group-id sg-order-pool-dev-backend-sg --protocol udp --port 53 --cidr 10.20.0.0/16
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/security/alb-sg-id --type String --value sg-order-pool-dev-alb-sg --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/security/backend-sg-id --type String --value sg-order-pool-dev-backend-sg --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] sts get-caller-identity --query Account --output text
+aws[eu-north-1] iam get-role --role-name order-pool-dev-ec2-role
+aws[eu-north-1] iam create-role --role-name order-pool-dev-ec2-role --assume-role-policy-document '{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Principal": { "Service": "ec2.amazonaws.com" }, "Action": "sts:AssumeRole" } ] }' --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash
+aws[eu-north-1] iam attach-role-policy --role-name order-pool-dev-ec2-role --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws[eu-north-1] iam put-role-policy --role-name order-pool-dev-ec2-role --policy-name order-pool-dev-ec2-policy --policy-document '{ "Version": "2012-10-17", "Statement": [ { "Sid": "ReadOwnParameters", "Effect": "Allow", "Action": [ "ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath" ], "Resource": "arn:aws:ssm:eu-north-1:111122223333:parameter/order-pool/dev/backend/*" }, { "Sid": "GetRegistryLoginToken", "Effect": "Allow", "Action": [ "ecr:GetAuthorizationToken" ], "Resource": "*" }, { "Sid": "PullOwnImages", "Effect": "Allow", "Action": [ "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability" ], "Resource": "arn:aws:ecr:eu-north-1:111122223333:repository/order-pool-dev-backend" }, { "Sid": "WriteOwnLogs", "Effect": "Allow", "Action": [ "logs:CreateLogStream", "logs:PutLogEvents" ], "Resource": "arn:aws:logs:eu-north-1:111122223333:log-group:/order-pool/dev/backend:*" } ] }'
+aws[eu-north-1] iam get-instance-profile --instance-profile-name order-pool-dev-ec2-profile
+aws[eu-north-1] iam create-instance-profile --instance-profile-name order-pool-dev-ec2-profile
+aws[eu-north-1] iam add-role-to-instance-profile --instance-profile-name order-pool-dev-ec2-profile --role-name order-pool-dev-ec2-role
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/iam/ec2-role-name --type String --value order-pool-dev-ec2-role --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/iam/ec2-instance-profile-name --type String --value order-pool-dev-ec2-profile --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ec2 describe-instances --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-backend Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[0].Instances[0].InstanceId' --output text
+aws[eu-north-1] ssm get-parameters --names /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id --query 'Parameters[0].Value' --output text
+aws[eu-north-1] ec2 describe-images --image-ids ami-0fake --query 'Images[0].RootDeviceName' --output text
+aws[eu-north-1] ec2 run-instances --image-id ami-0fake --instance-type t3.small --subnet-id subnet-10200024 --security-group-ids sg-order-pool-dev-backend-sg --iam-instance-profile Name=order-pool-dev-ec2-profile --associate-public-ip-address --user-data 'file:#!/bin/bash\n# Runs ONCE, as root, on first boot (cloud-init "user data"). Placeholders\n# like order-pool are substituted by backend/01-ec2-instance.sh before\n# this is passed to `aws ec2 run-instances --user-data`.\n#\n# The backend runs as a Docker container (order-pools-backend/Dockerfile),\n# so this instance needs no Node.js or npm at all: only the Docker Engine\n# to run the image, and the AWS CLI + jq the deploy script uses to pull it\n# and write its settings. The Node version lives in the image, not here.\nset -Eeuo pipefail\nexec > >(tee -a /var/log/order-pool-bootstrap.log) 2>&1\necho "=== order-pool bootstrap starting: $(date -u) ==="\n\nAPP_ROOT="/opt/order-pool-backend"\n\necho "--- Installing Docker Engine and the Compose plugin from Docker's apt repository ---"\n# Docker's own repository rather than Ubuntu's `docker.io` package: it's\n# the install Docker documents and supports, it tracks current Engine\n# releases, and it carries `docker-compose-plugin` (the `docker compose`\n# subcommand the deploy uses). Packages are verified against Docker's\n# GPG key, pinned to this one repository with `signed-by`. Fetched over\n# 443 (download.docker.com); Ubuntu's own archives — for ca-certificates,\n# curl and Docker's dependencies — over 80, as the security group allows.\napt-get update -y\napt-get install -y ca-certificates curl\ninstall -m 0755 -d /etc/apt/keyrings\ncurl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc\nchmod a+r /etc/apt/keyrings/docker.asc\n# shellcheck source=/dev/null\necho "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \\n > /etc/apt/sources.list.d/docker.list\napt-get update -y\napt-get install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin\n\necho "--- Configuring the Docker daemon ---"\n# log-driver/log-opts: the DEFAULT for any container that doesn't choose\n# its own. The backend's container sends its logs to CloudWatch (awslogs\n# driver, set per container by the deploy); this default only covers\n# anything else run here by hand (e.g. the one-off admin-seed container),\n# and caps each such container's local log at 3 x 10 MB instead of\n# Docker's default of unbounded — a small root disk can fill up.\n# live-restore: containers keep running while the Docker daemon itself\n# restarts (e.g. a Docker package upgrade), instead of all stopping with\n# it.\nmkdir -p /etc/docker\ncat > /etc/docker/daemon.json <<'EOF'\n{\n "log-driver": "json-file",\n "log-opts": { "max-size": "10m", "max-file": "3" },\n "live-restore": true\n}\nEOF\n# enable: start on every boot, which is what brings the backend back up\n# after a reboot — its container has `restart: unless-stopped`, so the\n# daemon restarts it. This replaces the systemd unit the app used to\n# have; systemd now only manages Docker itself.\nsystemctl enable docker\nsystemctl restart docker\n\n# `set -e` already stops this script if an install fails outright. This\n# catches the sneakier case of a binary on PATH that doesn't work — e.g.\n# the daemon failing to start on the config above. Bootstrap must not\n# report success then.\necho "--- Verifying the Docker install ---"\ndocker version || { echo "FATAL: docker version failed — is the daemon running?" >&2; exit 1; }\ndocker compose version || { echo "FATAL: docker compose version failed after install" >&2; exit 1; }\n\necho "--- Installing the AWS CLI v2 and jq ---"\n# The SSM Agent (which lets `aws ssm send-command` reach this instance\n# at all) is a separate, statically-compiled binary with no relation to\n# the `aws` CLI tool — neither it nor Ubuntu's stock image includes the\n# CLI. deploy-remote.sh.tmpl needs both `aws` (ecr get-login-password,\n# ssm get-parameters-by-path) and `jq` (parsing that command's JSON\n# output into .env lines) to run at all, so both are installed\n# explicitly here rather than assumed present.\napt-get install -y unzip jq\ncurl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip\nunzip -q /tmp/awscliv2.zip -d /tmp\n/tmp/aws/install\nrm -rf /tmp/awscliv2.zip /tmp/aws\naws --version || { echo "FATAL: aws --version failed after install" >&2; exit 1; }\njq --version || { echo "FATAL: jq --version failed after install" >&2; exit 1; }\n\necho "--- Confirming the SSM Agent is running ---"\n# Canonical's official Ubuntu AMIs (the ones this project resolves via\n# the /aws/service/canonical/... SSM public parameter) ship the SSM\n# Agent pre-installed as a snap. This is what lets `aws ssm\n# send-command`/`start-session` reach the instance with zero inbound\n# ports open — no SSH, no bastion host.\nsystemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent.service || \\n echo "WARNING: could not enable the snap SSM agent service — check manually via the SSM console."\n\necho "--- Creating the app directory ---"\n# Layout (filled in by deploy-remote.sh.tmpl, not here):\n# APP_ROOT/compose.yml which image runs, its port, restart policy and\n# log driver — rewritten on every deploy\n# APP_ROOT/shared/.env settings and secrets pulled from SSM Parameter\n# Store at deploy time, never baked into the\n# image or this script\n# Owned by root and closed to everyone else: only the Docker daemon\n# (root) reads .env, to hand its values to the container. The app itself\n# runs as the image's unprivileged `node` user, inside the container.\nmkdir -p "${APP_ROOT}/shared"\nchmod 700 "${APP_ROOT}" "${APP_ROOT}/shared"\n\necho "=== order-pool bootstrap complete: $(date -u) ==="\necho "Docker is running, but no backend container yet — the first deploy (deploy-backend.sh) pulls the image and starts it."' --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=12,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}' --metadata-options HttpTokens=required --tag-specifications '[ { "ResourceType": "instance", "Tags": [ { "Key": "Name", "Value": "order-pool-dev-backend" }, { "Key": "Project", "Value": "order-pool" }, { "Key": "Environment", "Value": "dev" }, { "Key": "ManagedBy", "Value": "bash" } ] } ]' --query 'Instances[0].InstanceId' --output text
+aws[eu-north-1] ec2 wait instance-running --instance-ids i-0fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/instance-id --type String --value i-0fake --overwrite --output json
+aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].PublicIpAddress' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/instance-public-ip --type String --value 203.0.113.10 --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ecr describe-repositories --repository-names order-pool-dev-backend
+aws[eu-north-1] ecr create-repository --repository-name order-pool-dev-backend --image-tag-mutability IMMUTABLE --image-scanning-configuration scanOnPush=true --encryption-configuration encryptionType=AES256 --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash
+aws[eu-north-1] ecr put-lifecycle-policy --repository-name order-pool-dev-backend --lifecycle-policy-text '{ "rules": [ { "rulePriority": 1, "description": "Expire untagged images after 1 day", "selection": { "tagStatus": "untagged", "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 1 }, "action": { "type": "expire" } }, { "rulePriority": 2, "description": "Keep only the 5 most recent images", "selection": { "tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 5 }, "action": { "type": "expire" } } ] }'
+aws[eu-north-1] ecr describe-repositories --repository-names order-pool-dev-backend --query 'repositories[0].repositoryUri' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/ecr-repository-name --type String --value order-pool-dev-backend --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/ecr-repository-uri --type String --value 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] logs describe-log-groups --log-group-name-prefix /order-pool/dev/backend --query 'length(logGroups[?logGroupName=='/order-pool/dev/backend'])' --output text
+aws[eu-north-1] logs create-log-group --log-group-name /order-pool/dev/backend --tags Project=order-pool,Environment=dev,ManagedBy=bash
+aws[eu-north-1] logs put-retention-policy --log-group-name /order-pool/dev/backend --retention-in-days 7
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/log-group-name --type String --value /order-pool/dev/backend --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --type String --value ZFAKE --overwrite --output json
+aws[eu-north-1] acm list-certificates --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-api.aziz-g.click'] | [0].CertificateArn' --output text
+aws[eu-north-1] acm request-certificate --domain-name dev-api.aziz-g.click --validation-method DNS --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash --query CertificateArn --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/backend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
+aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Name' --output text
+aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Type' --output text
+aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Value' --output text
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_check.fake.", "Type": "CNAME", "TTL": 300, "ResourceRecords": [ { "Value": "_answer.fake." } ] } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] acm wait certificate-validated --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] elbv2 describe-target-groups --names order-pool-dev-backend-tg --query 'TargetGroups[0].TargetGroupArn' --output text
+aws[eu-north-1] elbv2 create-target-group --name order-pool-dev-backend-tg --protocol HTTP --port 8000 --vpc-id vpc-0fake --target-type instance --health-check-protocol HTTP --health-check-path /ready --health-check-interval-seconds 15 --health-check-timeout-seconds 5 --healthy-threshold-count 2 --unhealthy-threshold-count 3 --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash --query 'TargetGroups[0].TargetGroupArn' --output text
+aws[eu-north-1] elbv2 register-targets --target-group-arn arn:tg/fake --targets Id=i-0fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/target-group-arn --type String --value arn:tg/fake --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] elbv2 describe-load-balancers --names order-pool-dev-backend-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text
+aws[eu-north-1] elbv2 create-load-balancer --name order-pool-dev-backend-alb --type application --scheme internet-facing --subnets subnet-10200024 subnet-10201024 --security-groups sg-order-pool-dev-alb-sg --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash --query 'LoadBalancers[0].LoadBalancerArn' --output text
+aws[eu-north-1] elbv2 wait load-balancer-available --load-balancer-arns arn:alb/fake
+aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:alb/fake --query 'LoadBalancers[0].DNSName' --output text
+aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:alb/fake --query 'LoadBalancers[0].CanonicalHostedZoneId' --output text
+aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:alb/fake --query 'length(Listeners[?Port==`443`])' --output text
+aws[eu-north-1] elbv2 create-listener --load-balancer-arn arn:alb/fake --protocol HTTPS --port 443 --certificates CertificateArn=arn:aws:acm:fake:certificate/fake --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 --default-actions Type=forward,TargetGroupArn=arn:tg/fake
+aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:alb/fake --query 'length(Listeners[?Port==`80`])' --output text
+aws[eu-north-1] elbv2 create-listener --load-balancer-arn arn:alb/fake --protocol HTTP --port 80 --default-actions 'Type=redirect,RedirectConfig={Protocol=HTTPS,Port=443,StatusCode=HTTP_301}'
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-arn --type String --value arn:alb/fake --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-dns-name --type String --value alb.fake.amazonaws.com --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-hosted-zone-id --type String --value ZALBFAKE --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "dev-api.aziz-g.click", "Type": "A", "AliasTarget": { "HostedZoneId": "ZALBFAKE", "DNSName": "alb.fake.amazonaws.com", "EvaluateTargetHealth": true } } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] s3api head-bucket --bucket order-pool-dev-frontend
+aws[eu-north-1] s3api create-bucket --bucket order-pool-dev-frontend --create-bucket-configuration LocationConstraint=eu-north-1
+aws[eu-north-1] s3api put-bucket-tagging --bucket order-pool-dev-frontend --tagging 'TagSet=[{Key=Project,Value=order-pool},{Key=Environment,Value=dev},{Key=ManagedBy,Value=bash}]'
+aws[eu-north-1] s3api put-public-access-block --bucket order-pool-dev-frontend --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws[eu-north-1] s3api put-bucket-encryption --bucket order-pool-dev-frontend --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/bucket-name --type String --value order-pool-dev-frontend --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --type String --value ZFAKE --overwrite --output json
+aws[eu-north-1] acm list-certificates --region us-east-1 --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-app.aziz-g.click'] | [0].CertificateArn' --output text
+aws[eu-north-1] acm request-certificate --region us-east-1 --domain-name dev-app.aziz-g.click --validation-method DNS --tags Key=Project,Value=order-pool Key=Environment,Value=dev Key=ManagedBy,Value=bash --query CertificateArn --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/frontend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Name' --output text
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Type' --output text
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Value' --output text
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_check.fake.", "Type": "CNAME", "TTL": 300, "ResourceRecords": [ { "Value": "_answer.fake." } ] } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] acm wait certificate-validated --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] cloudfront list-origin-access-controls --query 'OriginAccessControlList.Items[?Name=='order-pool-dev-frontend-oac'].Id | [0]' --output text
+aws[eu-north-1] cloudfront create-origin-access-control --origin-access-control-config 'Name=order-pool-dev-frontend-oac,Description=OrderPool dev frontend,SigningProtocol=sigv4,SigningBehavior=always,OriginAccessControlOriginType=s3' --query OriginAccessControl.Id --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/oac-id --type String --value EOACFAKE --overwrite --output json
+aws[eu-north-1] cloudfront list-distributions --query 'DistributionList.Items[?Aliases.Items && contains(Aliases.Items, 'dev-app.aziz-g.click')].Id | [0]' --output text
+aws[eu-north-1] cloudfront create-distribution --distribution-config 'file:{ "CallerReference": "order-pool-dev-<time>", "Comment": "OrderPool dev frontend", "Enabled": true, "DefaultRootObject": "index.html", "Origins": { "Quantity": 1, "Items": [ { "Id": "order-pool-dev-s3-origin", "DomainName": "order-pool-dev-frontend.s3.eu-north-1.amazonaws.com", "OriginAccessControlId": "EOACFAKE", "S3OriginConfig": { "OriginAccessIdentity": "" } } ] }, "DefaultCacheBehavior": { "TargetOriginId": "order-pool-dev-s3-origin", "ViewerProtocolPolicy": "redirect-to-https", "AllowedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ], "CachedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ] } }, "Compress": true, "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6" }, "CustomErrorResponses": { "Quantity": 2, "Items": [ { "ErrorCode": 403, "ResponseCode": "200", "ResponsePagePath": "/index.html", "ErrorCachingMinTTL": 10 }, { "ErrorCode": 404, "ResponseCode": "200", "ResponsePagePath": "/index.html", "ErrorCachingMinTTL": 10 } ] }, "Aliases": { "Quantity": 1, "Items": [ "dev-app.aziz-g.click" ] }, "ViewerCertificate": { "ACMCertificateArn": "arn:aws:acm:fake:certificate/fake", "SSLSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021" }, "PriceClass": "PriceClass_100" }' --query Distribution.Id --output text
+aws[eu-north-1] cloudfront wait distribution-deployed --id EDISTFAKE
+aws[eu-north-1] cloudfront get-distribution --id EDISTFAKE --query Distribution.DomainName --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/distribution-id --type String --value EDISTFAKE --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/distribution-domain-name --type String --value dfake.cloudfront.net --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] sts get-caller-identity --query Account --output text
+aws[eu-north-1] s3api put-bucket-policy --bucket order-pool-dev-frontend --policy '{ "Version": "2012-10-17", "Statement": [ { "Sid": "AllowCloudFrontServicePrincipalReadOnly", "Effect": "Allow", "Principal": { "Service": "cloudfront.amazonaws.com" }, "Action": "s3:GetObject", "Resource": "arn:aws:s3:::order-pool-dev-frontend/*", "Condition": { "StringEquals": { "AWS:SourceArn": "arn:aws:cloudfront::111122223333:distribution/EDISTFAKE" } } } ] }'
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "dev-app.aziz-g.click", "Type": "A", "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": "dfake.cloudfront.net", "EvaluateTargetHealth": false } } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE

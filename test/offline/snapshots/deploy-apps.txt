@@ -1,0 +1,65 @@
+aws[-] sts get-caller-identity
+aws[-] sts get-caller-identity --output json
+gh auth status
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/instance-id --query Parameter.Value --output text
+aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].PublicIpAddress' --output text
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] sts get-caller-identity --query Account --output text
+aws[eu-north-1] sesv2 get-email-identity --email-identity aziz-g.click
+aws[eu-north-1] sesv2 put-email-identity-mail-from-attributes --email-identity aziz-g.click --mail-from-domain mail.aziz-g.click --behavior-on-mx-failure USE_DEFAULT_VALUE
+aws[eu-north-1] sesv2 get-email-identity --email-identity aziz-g.click --output json
+aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='t1._domainkey.aziz-g.click.' && Type=='CNAME'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='t2._domainkey.aziz-g.click.' && Type=='CNAME'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='t3._domainkey.aziz-g.click.' && Type=='CNAME'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='mail.aziz-g.click.' && Type=='MX'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='mail.aziz-g.click.' && Type=='TXT'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='_dmarc.aziz-g.click.' && Type=='TXT'].ResourceRecords[].Value' --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "t1._domainkey.aziz-g.click", "Type": "CNAME", "TTL": 1800, "ResourceRecords": [ { "Value": "t1.dkim.amazonses.com" } ] } }, { "Action": "UPSERT", "ResourceRecordSet": { "Name": "t2._domainkey.aziz-g.click", "Type": "CNAME", "TTL": 1800, "ResourceRecords": [ { "Value": "t2.dkim.amazonses.com" } ] } }, { "Action": "UPSERT", "ResourceRecordSet": { "Name": "t3._domainkey.aziz-g.click", "Type": "CNAME", "TTL": 1800, "ResourceRecords": [ { "Value": "t3.dkim.amazonses.com" } ] } }, { "Action": "UPSERT", "ResourceRecordSet": { "Name": "mail.aziz-g.click", "Type": "MX", "TTL": 1800, "ResourceRecords": [ { "Value": "10 feedback-smtp.eu-north-1.amazonses.com" } ] } }, { "Action": "UPSERT", "ResourceRecordSet": { "Name": "mail.aziz-g.click", "Type": "TXT", "TTL": 1800, "ResourceRecords": [ { "Value": "\"v=spf1 include:amazonses.com ~all\"" } ] } }, { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_dmarc.aziz-g.click", "Type": "TXT", "TTL": 1800, "ResourceRecords": [ { "Value": "\"v=DMARC1; p=none\"" } ] } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] sesv2 get-email-identity --email-identity aziz-g.click --output json
+aws[eu-north-1] iam get-group --group-name order-pool-dev-ses-senders
+aws[eu-north-1] iam put-group-policy --group-name order-pool-dev-ses-senders --policy-name order-pool-dev-ses-send --policy-document '{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Action": "ses:SendRawEmail", "Resource": "arn:aws:ses:eu-north-1:111122223333:identity/*", "Condition": { "StringEquals": { "ses:FromAddress": "no-reply@aziz-g.click" } } } ] }'
+aws[eu-north-1] iam get-user --user-name order-pool-dev-ses-smtp
+aws[eu-north-1] iam add-user-to-group --user-name order-pool-dev-ses-smtp --group-name order-pool-dev-ses-senders
+aws[eu-north-1] iam list-access-keys --user-name order-pool-dev-ses-smtp --query 'AccessKeyMetadata[?Status==`Active`].AccessKeyId' --output text
+aws[eu-north-1] iam list-access-keys --user-name order-pool-dev-ses-smtp --query 'length(AccessKeyMetadata)' --output text
+aws[eu-north-1] iam create-access-key --user-name order-pool-dev-ses-smtp --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/email/ses-domain --type String --value aziz-g.click --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/email/smtp-iam-user --type String --value order-pool-dev-ses-smtp --overwrite --output json
+aws[eu-north-1] sesv2 get-account --query ProductionAccessEnabled --output text
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/PORT --type SecureString --value 8000 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/APP_MODE --type SecureString --value PROD --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/PROD_MONGO_URI --type SecureString --value 'mongodb+srv://abdulazizalgharbi8_db_user:REPLACE_ME@cluster0.bvsdj3c.mongodb.net/order-pool?appName=Cluster0' --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/FRONTEND_URL --type SecureString --value https://dev-app.aziz-g.click --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/COOKIE_DOMAIN --type SecureString --value aziz-g.click --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_SECRET --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_SECRET --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_TTL --type SecureString --value 1h --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_TTL --type SecureString --value 7d --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_HOST --type SecureString --value email-smtp.eu-north-1.amazonaws.com --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_PORT --type SecureString --value 587 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_USER --type SecureString --value AKIAFAKE --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_PASS --type SecureString --value BJUqjSF8gOBKvqkACLsMhDJmu6c5DZJjN2hay7r2i/Dy --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_FROM --type SecureString --value 'Order Pool <no-reply@aziz-g.click>' --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_REPLY_TO --type SecureString --value order.pool.mailer@gmail.com --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/THAWANI_SECRET_KEY --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/THAWANI_PUBLISHABLE_KEY --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/THAWANI_API_BASE_URL --type SecureString --value https://uatcheckout.thawani.om/api/v1 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/THAWANI_CHECKOUT_BASE_URL --type SecureString --value https://uatcheckout.thawani.om --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/CLOUDINARY_CLOUD_NAME --type SecureString --value dqyrx2bwl --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/CLOUDINARY_API_KEY --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/CLOUDINARY_API_SECRET --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/IMAGE_SWEEP_INTERVAL_HOURS --type SecureString --value 6 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/IMAGE_SWEEP_GRACE_HOURS --type SecureString --value 24 --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_1_EMAIL --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_1_PASSWORD --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_2_EMAIL --type SecureString --value REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_2_PASSWORD --type SecureString --value REPLACE_ME --overwrite --output json
+gh workflow run deploy.yml --repo Abdulaziz-algharbi/order-pools-backend --ref main -f environment=dev
+gh variable get DEPLOY_PAUSED --env dev --repo Abdulaziz-algharbi/order-pools-backend
+gh workflow run deploy.yml --repo Abdulaziz-algharbi/order-pools-app --ref main -f environment=dev
+gh variable get DEPLOY_PAUSED --env dev --repo Abdulaziz-algharbi/order-pools-app

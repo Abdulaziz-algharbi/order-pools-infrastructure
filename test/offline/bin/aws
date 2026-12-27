@@ -1,0 +1,233 @@
+#!/usr/bin/env bash
+# A stand-in for the AWS CLI. It never talks to AWS: it writes down every
+# call (calls.log) and gives the answer the script would get in one of two
+# worlds, chosen by FAKE_MODE:
+#   fresh     nothing exists yet  (lookups answer "None" or 0)
+#   existing  everything exists   (lookups answer an ID or 1)
+# SSM parameters are really stored (as files), since the scripts hand
+# resource IDs to each other through them.
+#
+# A test changes an answer by writing FAKE_DIR/override.sh with a function
+# `override` that prints it and returns 0 (any other call: return 1; to
+# make a call fail: `exit 1`).
+#
+# A call with no answer here is recorded in `unanswered`, which fails the
+# test: many scripts end lookups with `2>/dev/null || true`, so an error
+# message alone would go unseen.
+set -uo pipefail
+: "${FAKE_DIR:?the fake aws only runs inside test/offline}"
+
+SERVICE="${1:-}"; OPERATION="${2:-}"
+CALL="${SERVICE} ${OPERATION}"
+ARGS=("$@")
+
+# opt --name — the value following an option, or nothing.
+opt() {
+  local i
+  for ((i = 0; i < ${#ARGS[@]}; i++)); do
+    if [[ "${ARGS[$i]}" == "$1" ]]; then echo "${ARGS[$((i + 1))]:-}"; return; fi
+  done
+}
+QUERY="$(opt --query)"
+
+# One line per call, starting with the region it would go to ("-": none
+# set). A file:// argument is replaced by the file's content (the file
+# itself is temporary), and what changes on every run (times, the
+# throwaway folder) by a fixed word.
+line="aws[${AWS_DEFAULT_REGION:--}]"
+for arg in "$@"; do
+  # The script sent to the instance: deploy.test.sh runs it and records
+  # what it does, which says more than its text on one line.
+  if [[ "$CALL" == "ssm send-command" && "$arg" == '{'* ]]; then arg="<script>"; fi
+  if [[ "$arg" == file://* ]]; then arg="file:$(cat "${arg#file://}")"; fi
+  if [[ "$arg" =~ ^[A-Za-z0-9_./:@%+=,-]+$ ]]; then
+    line+=" $arg"
+  else
+    # In a script (user data) a line break means something; in JSON not.
+    if [[ "$arg" == "file:#!"* ]]; then arg="${arg//$'\n'/\\n}"; fi
+    line+=" '$(printf '%s' "$arg" | tr '\n' ' ' | tr -s ' ')'"
+  fi
+done
+printf '%s\n' "$line" \
+  | sed -e "s|${FAKE_ROOT}|<repo>|g" -e "s|${FAKE_ROOT%/repo}|<world>|g" -E -e 's/("CallerReference": "[a-z-]+)[0-9]+"/\1<time>"/' \
+  >> "${FAKE_DIR}/calls.log"
+
+if [[ -f "${FAKE_DIR}/override.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${FAKE_DIR}/override.sh"
+  override && exit 0
+fi
+
+# found VALUE — the answer of a lookup: VALUE if it exists, else "None".
+found() { if [[ "$FAKE_MODE" == "existing" ]]; then echo "$1"; else echo "None"; fi; }
+# count — the answer of a `length(...)` lookup.
+count() { if [[ "$FAKE_MODE" == "existing" ]]; then echo 1; else echo 0; fi; }
+# exists — succeeds or fails, like a describe by name of a missing thing.
+exists() { [[ "$FAKE_MODE" == "existing" ]] || { echo "fake aws: NotFound" >&2; exit 254; }; }
+
+param_file() { echo "${FAKE_DIR}/ssm/$(printf '%s' "$1" | tr '/' '|')"; }
+
+# params_json PATH — the parameters under PATH, as the API answers them.
+params_json() {
+  local f name
+  for f in "${FAKE_DIR}/ssm/"*; do
+    [[ -e "$f" ]] || continue
+    name="$(basename "$f" | tr '|' '/')"
+    [[ "$name" == "$1"* ]] || continue
+    jq -n --arg n "$name" --arg v "$(cat "$f"; printf x)" '{Name: $n, Value: ($v | .[:-1])}'
+  done | jq -s '{Parameters: .}'
+}
+
+case "$CALL" in
+  # --- parameters (really stored) ---
+  "ssm put-parameter") printf '%s' "$(opt --value)" > "$(param_file "$(opt --name)")" ;;
+  "ssm get-parameter")
+    f="$(param_file "$(opt --name)")"
+    [[ -f "$f" ]] || { echo "ParameterNotFound" >&2; exit 254; }
+    cat "$f"; echo ;;
+  "ssm get-parameters-by-path")
+    json="$(params_json "$(opt --path)")"
+    case "$QUERY" in
+      "") echo "$json" ;;
+      "length(Parameters)") jq '.Parameters | length' <<<"$json" ;;
+      "Parameters[]") jq '.Parameters' <<<"$json" ;;
+      "Parameters[].Name") jq -r '[.Parameters[].Name] | join("\t")' <<<"$json" ;;
+      *) echo "$line" >> "${FAKE_DIR}/unanswered"; exit 97 ;;
+    esac ;;
+  "ssm delete-parameters")
+    after=0
+    for a in "$@"; do
+      if [[ "$a" == "--names" ]]; then after=1
+      elif [[ $after -eq 1 ]]; then rm -f "$(param_file "$a")"; fi
+    done ;;
+  "ssm get-parameters") echo "ami-0fake" ;;
+  "ssm send-command")
+    # Keep the script that would run on the instance.
+    jq -r '.commands[0]' <<<"$(opt --parameters)" > "${FAKE_DIR}/sent-script.sh"
+    echo "cmd-0fake" ;;
+  "ssm get-command-invocation")
+    if [[ "$QUERY" == "Status" ]]; then echo "Success"; else echo "(output)"; fi ;;
+
+  "sts get-caller-identity")
+    if [[ "$QUERY" == "Account" ]]; then echo "111122223333"
+    else echo '{"Account":"111122223333","Arn":"arn:aws:iam::111122223333:user/test"}'; fi ;;
+
+  # --- network ---
+  "ec2 describe-vpcs") found vpc-0fake ;;
+  "ec2 create-vpc") echo vpc-0fake ;;
+  "ec2 describe-availability-zones") printf 'eu-north-1a\teu-north-1b\teu-north-1c\n' ;;
+  "ec2 describe-subnets") found subnet-0fake ;;
+  "ec2 create-subnet") echo "subnet-$(opt --cidr-block | tr -d './')" ;;
+  "ec2 describe-internet-gateways") found igw-0fake ;;
+  "ec2 create-internet-gateway") echo igw-0fake ;;
+  "ec2 describe-route-tables")
+    case "$QUERY" in
+      length*) count ;;
+      *RouteTableAssociationId*) echo "rtbassoc-1fake rtbassoc-2fake" ;;
+      *) found rtb-0fake ;;
+    esac ;;
+  "ec2 create-route-table") echo rtb-0fake ;;
+  "ec2 describe-security-groups")
+    case "$QUERY" in
+      # The allow-all rule is there on a NEW group, gone on a set-up one.
+      *"IpProtocol=='-1'"*) if [[ "$FAKE_MODE" == "existing" ]]; then echo 0; else echo 1; fi ;;
+      length*) count ;;
+      *) found sg-0fake ;;
+    esac ;;
+  "ec2 create-security-group") echo "sg-$(opt --group-name)" ;;
+
+  # --- instance ---
+  "ec2 describe-instances")
+    case "$QUERY" in
+      *PublicIpAddress) echo 203.0.113.10 ;;
+      *State.Name) found running ;;
+      *) found i-0fake ;;
+    esac ;;
+  "ec2 describe-images") echo /dev/sda1 ;;
+  "ec2 run-instances") echo i-0fake ;;
+  "ec2 describe-volumes" | "ec2 describe-addresses" | "resourcegroupstaggingapi get-resources") echo "" ;;
+
+  # --- load balancer ---
+  "elbv2 describe-target-groups") found arn:tg/fake ;;
+  "elbv2 create-target-group") echo arn:tg/fake ;;
+  "elbv2 describe-target-health") echo healthy ;;
+  "elbv2 describe-load-balancers")
+    case "$QUERY" in
+      *DNSName) echo alb.fake.amazonaws.com ;;
+      *CanonicalHostedZoneId) echo ZALBFAKE ;;
+      *) found arn:alb/fake ;;
+    esac ;;
+  "elbv2 create-load-balancer") echo arn:alb/fake ;;
+  "elbv2 describe-listeners") count ;;
+
+  # --- images and logs ---
+  "ecr describe-repositories")
+    if [[ "$QUERY" == *repositoryUri* ]]; then echo "111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend"
+    else exists; fi ;;
+  "ecr describe-images") exists ;;
+  "ecr get-login-password") echo fake-registry-token ;;
+  "logs describe-log-groups") count ;;
+
+  # --- IAM ---
+  "iam get-role" | "iam get-instance-profile" | "iam get-user" | "iam get-group") exists ;;
+  "iam list-open-id-connect-providers") count ;;
+  "iam list-access-keys") if [[ "$QUERY" == length* ]]; then echo 0; else echo ""; fi ;;
+  "iam create-access-key") echo '{"AccessKey":{"AccessKeyId":"AKIAFAKE","SecretAccessKey":"fake-secret"}}' ;;
+
+  # --- DNS and certificates ---
+  "route53 list-hosted-zones-by-name") echo /hostedzone/ZFAKE ;;
+  "route53 list-resource-record-sets")
+    if [[ "$FAKE_MODE" == "existing" && "$QUERY" == *"Type=='A'"* ]]; then
+      echo '[{"Name":"fake.","Type":"A","AliasTarget":{"DNSName":"fake"}}]'
+    else echo '[]'; fi ;;
+  "route53 change-resource-record-sets") echo /change/CFAKE ;;
+  "acm list-certificates") found "arn:aws:acm:fake:certificate/fake" ;;
+  "acm request-certificate") echo "arn:aws:acm:fake:certificate/fake" ;;
+  "acm describe-certificate")
+    case "$QUERY" in
+      *.Name) echo _check.fake. ;;
+      *.Type) echo CNAME ;;
+      *.Value) echo _answer.fake. ;;
+      *) exists ;;
+    esac ;;
+
+  # --- frontend ---
+  "s3api head-bucket")
+    [[ "$FAKE_MODE" == "existing" ]] \
+      || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
+  "cloudfront list-origin-access-controls") found EOACFAKE ;;
+  "cloudfront create-origin-access-control") echo EOACFAKE ;;
+  "cloudfront list-distributions") found EDISTFAKE ;;
+  "cloudfront create-distribution") echo EDISTFAKE ;;
+  "cloudfront get-distribution-config") echo '{"ETag":"E1","DistributionConfig":{"Enabled":true}}' ;;
+  "cloudfront get-distribution")
+    case "$QUERY" in
+      *DomainName) echo dfake.cloudfront.net ;;
+      ETag) echo E2 ;;
+      *) exists ;;
+    esac ;;
+  "cloudfront create-invalidation") echo IFAKE ;;
+
+  # --- email ---
+  "sesv2 get-email-identity")
+    echo '{"VerifiedForSendingStatus":true,"DkimAttributes":{"Status":"SUCCESS","Tokens":["t1","t2","t3"]},"MailFromAttributes":{"MailFromDomainStatus":"SUCCESS"}}' ;;
+  "sesv2 get-account") echo False ;;
+
+  # --- changes whose answer no script reads ---
+  *" wait" \
+  | "ec2 modify-"* | "ec2 attach-"* | "ec2 detach-"* | "ec2 create-route" | "ec2 associate-route-table" \
+  | "ec2 disassociate-route-table" | "ec2 authorize-"* | "ec2 revoke-"* | "ec2 terminate-instances" | "ec2 delete-"* \
+  | "elbv2 modify-target-group" | "elbv2 register-targets" | "elbv2 create-listener" | "elbv2 delete-"* \
+  | "ecr create-repository" | "ecr put-lifecycle-policy" | "ecr delete-repository" \
+  | "logs create-log-group" | "logs put-retention-policy" | "logs delete-log-group" \
+  | "iam create-role" | "iam create-instance-profile" | "iam create-user" | "iam create-group" | "iam create-open-id-connect-provider" \
+  | "iam put-"* | "iam attach-"* | "iam detach-"* | "iam add-"* | "iam remove-"* | "iam update-"* | "iam delete-"* \
+  | "acm delete-certificate" | "s3 "* | "s3api create-bucket" | "s3api put-"* | "s3api delete-bucket" \
+  | "cloudfront update-distribution" | "cloudfront delete-distribution" \
+  | "sesv2 create-email-identity" | "sesv2 put-email-identity-mail-from-attributes") ;;
+
+  *)
+    echo "$line" >> "${FAKE_DIR}/unanswered"
+    echo "fake aws has no answer for: ${CALL}" >&2
+    exit 97 ;;
+esac

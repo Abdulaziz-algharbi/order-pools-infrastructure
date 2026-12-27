@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Stands in for docker, gh, curl, npm and sleep (helpers.sh copies it under
+# those names): writes the call down next to the aws ones and succeeds. A
+# test makes it answer or fail through FAKE_DIR/tools.sh, a function
+# `tool` that gets the name and the arguments.
+: "${FAKE_DIR:?the fake tools only run inside test/offline}"
+name="$(basename "$0")"
+if [[ "$name" == "sleep" ]]; then
+  # No waiting, but a loop that never ends must not hang the tests.
+  echo x >> "${FAKE_DIR}/sleeps"
+  [[ "$(wc -l < "${FAKE_DIR}/sleeps")" -lt 1000 ]] || { echo "fake sleep: endless loop?" >&2; kill "$PPID"; exit 1; }
+  exit 0
+fi
+# `aws ecr get-login-password | docker login`: read the whole password
+# first, so that the two always write their lines in the same order.
+if [[ "$name" == "docker" && "$1" == "login" ]]; then cat > /dev/null; fi
+echo "${name} $*" | sed -e "s|${FAKE_ROOT}|<repo>|g" -e "s|${FAKE_ROOT%/repo}|<world>|g" >> "${FAKE_DIR}/calls.log"
+case "$name" in
+  ssh | wget | dig | nc) echo "${name} must not be used in the offline tests" >&2; exit 97 ;;
+esac
+if [[ -f "${FAKE_DIR}/tools.sh" ]]; then
+  # shellcheck source=/dev/null
+  source "${FAKE_DIR}/tools.sh"
+  tool "$name" "$@"
+fi

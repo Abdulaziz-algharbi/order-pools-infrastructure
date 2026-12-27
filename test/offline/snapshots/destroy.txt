@@ -1,0 +1,86 @@
+aws[-] sts get-caller-identity
+aws[-] sts get-caller-identity --output json
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --query Parameter.Value --output text
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='dev-app.aziz-g.click.' && Type=='A']' --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "DELETE", "ResourceRecordSet": { "Name": "fake.", "Type": "A", "AliasTarget": { "DNSName": "fake" } } } ] }'
+aws[eu-north-1] route53 list-resource-record-sets --hosted-zone-id ZFAKE --query 'ResourceRecordSets[?Name=='dev-api.aziz-g.click.' && Type=='A']' --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "DELETE", "ResourceRecordSet": { "Name": "fake.", "Type": "A", "AliasTarget": { "DNSName": "fake" } } } ] }'
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/frontend/distribution-id --query Parameter.Value --output text
+aws[eu-north-1] cloudfront get-distribution --id EDISTFAKE
+aws[eu-north-1] cloudfront get-distribution-config --id EDISTFAKE
+aws[eu-north-1] cloudfront update-distribution --id EDISTFAKE --if-match E1 --distribution-config 'file:{ "Enabled": false }'
+aws[eu-north-1] cloudfront wait distribution-deployed --id EDISTFAKE
+aws[eu-north-1] cloudfront get-distribution --id EDISTFAKE --query ETag --output text
+aws[eu-north-1] cloudfront delete-distribution --id EDISTFAKE --if-match E2
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/frontend/bucket-name --query Parameter.Value --output text
+aws[eu-north-1] s3api head-bucket --bucket order-pool-dev-frontend
+aws[eu-north-1] s3 rm s3://order-pool-dev-frontend --recursive
+aws[eu-north-1] s3api delete-bucket --bucket order-pool-dev-frontend
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/dns-tls/frontend-cert-arn --query Parameter.Value --output text
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:cert/frontend
+aws[eu-north-1] acm delete-certificate --region us-east-1 --certificate-arn arn:cert/frontend
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/alb-arn --query Parameter.Value --output text
+aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:alb/fake
+aws[eu-north-1] elbv2 delete-load-balancer --load-balancer-arn arn:alb/fake
+aws[eu-north-1] elbv2 wait load-balancers-deleted --load-balancer-arns arn:alb/fake
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/target-group-arn --query Parameter.Value --output text
+aws[eu-north-1] elbv2 describe-target-groups --target-group-arns arn:tg/fake
+aws[eu-north-1] elbv2 delete-target-group --target-group-arn arn:tg/fake
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/instance-id --query Parameter.Value --output text
+aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].State.Name' --output text
+aws[eu-north-1] ec2 terminate-instances --instance-ids i-0fake
+aws[eu-north-1] ec2 wait instance-terminated --instance-ids i-0fake
+aws[eu-north-1] ecr describe-repositories --repository-names order-pool-dev-backend
+aws[eu-north-1] ecr delete-repository --repository-name order-pool-dev-backend --force
+aws[eu-north-1] logs describe-log-groups --log-group-name-prefix /order-pool/dev/backend --query 'length(logGroups[?logGroupName=='/order-pool/dev/backend'])' --output text
+aws[eu-north-1] logs delete-log-group --log-group-name /order-pool/dev/backend
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/dns-tls/backend-cert-arn --query Parameter.Value --output text
+aws[eu-north-1] acm describe-certificate --region eu-north-1 --certificate-arn arn:cert/backend
+aws[eu-north-1] acm delete-certificate --region eu-north-1 --certificate-arn arn:cert/backend
+aws[eu-north-1] iam get-instance-profile --instance-profile-name order-pool-dev-ec2-profile
+aws[eu-north-1] iam remove-role-from-instance-profile --instance-profile-name order-pool-dev-ec2-profile --role-name order-pool-dev-ec2-role
+aws[eu-north-1] iam delete-instance-profile --instance-profile-name order-pool-dev-ec2-profile
+aws[eu-north-1] iam get-role --role-name order-pool-dev-ec2-role
+aws[eu-north-1] iam delete-role-policy --role-name order-pool-dev-ec2-role --policy-name order-pool-dev-ec2-policy
+aws[eu-north-1] iam detach-role-policy --role-name order-pool-dev-ec2-role --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+aws[eu-north-1] iam delete-role --role-name order-pool-dev-ec2-role
+aws[eu-north-1] iam get-user --user-name order-pool-dev-ses-smtp
+aws[eu-north-1] iam list-access-keys --user-name order-pool-dev-ses-smtp --query 'AccessKeyMetadata[].AccessKeyId' --output text
+aws[eu-north-1] iam remove-user-from-group --user-name order-pool-dev-ses-smtp --group-name order-pool-dev-ses-senders
+aws[eu-north-1] iam delete-user --user-name order-pool-dev-ses-smtp
+aws[eu-north-1] iam get-group --group-name order-pool-dev-ses-senders
+aws[eu-north-1] iam delete-group-policy --group-name order-pool-dev-ses-senders --policy-name order-pool-dev-ses-send
+aws[eu-north-1] iam delete-group --group-name order-pool-dev-ses-senders
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/security/backend-sg-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/security/alb-sg-id --query Parameter.Value --output text
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-backend
+aws[eu-north-1] ec2 delete-security-group --group-id sg-backend
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-alb
+aws[eu-north-1] ec2 delete-security-group --group-id sg-alb
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/network/vpc-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/network/public-route-table-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/network/igw-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/network/public-subnet-1-id --query Parameter.Value --output text
+aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/network/public-subnet-2-id --query Parameter.Value --output text
+aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake
+aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'RouteTables[0].Associations[?Main==`false`].RouteTableAssociationId' --output text
+aws[eu-north-1] ec2 disassociate-route-table --association-id rtbassoc-1fake
+aws[eu-north-1] ec2 disassociate-route-table --association-id rtbassoc-2fake
+aws[eu-north-1] ec2 delete-route-table --route-table-id rtb-0fake
+aws[eu-north-1] ec2 describe-subnets --subnet-ids subnet-1fake
+aws[eu-north-1] ec2 delete-subnet --subnet-id subnet-1fake
+aws[eu-north-1] ec2 describe-subnets --subnet-ids subnet-2fake
+aws[eu-north-1] ec2 delete-subnet --subnet-id subnet-2fake
+aws[eu-north-1] ec2 describe-internet-gateways --internet-gateway-ids igw-0fake
+aws[eu-north-1] ec2 detach-internet-gateway --internet-gateway-id igw-0fake --vpc-id vpc-0fake
+aws[eu-north-1] ec2 delete-internet-gateway --internet-gateway-id igw-0fake
+aws[eu-north-1] ec2 describe-vpcs --vpc-ids vpc-0fake
+aws[eu-north-1] ec2 delete-vpc --vpc-id vpc-0fake
+aws[eu-north-1] ssm get-parameters-by-path --path /order-pool/dev/ --recursive --query 'Parameters[].Name' --output text
+aws[eu-north-1] ssm delete-parameters --names /order-pool/dev/backend/JWT_TOKEN_SECRET /order-pool/dev/state/backend/alb-arn /order-pool/dev/state/backend/alb-dns-name /order-pool/dev/state/backend/alb-hosted-zone-id /order-pool/dev/state/backend/ecr-repository-name /order-pool/dev/state/backend/ecr-repository-uri /order-pool/dev/state/backend/instance-id /order-pool/dev/state/backend/log-group-name /order-pool/dev/state/backend/target-group-arn /order-pool/dev/state/dns-tls/backend-cert-arn
+aws[eu-north-1] ssm delete-parameters --names /order-pool/dev/state/dns-tls/frontend-cert-arn /order-pool/dev/state/dns-tls/hosted-zone-id /order-pool/dev/state/frontend/bucket-name /order-pool/dev/state/frontend/distribution-domain-name /order-pool/dev/state/frontend/distribution-id /order-pool/dev/state/iam/ec2-instance-profile-name /order-pool/dev/state/network/igw-id /order-pool/dev/state/network/public-route-table-id /order-pool/dev/state/network/public-subnet-1-id /order-pool/dev/state/network/public-subnet-2-id
+aws[eu-north-1] ssm delete-parameters --names /order-pool/dev/state/network/vpc-id /order-pool/dev/state/security/alb-sg-id /order-pool/dev/state/security/backend-sg-id
+aws[eu-north-1] resourcegroupstaggingapi get-resources --region eu-north-1 --tag-filters Key=Project,Values=order-pool Key=Environment,Values=dev --query 'ResourceTagMappingList[].ResourceARN' --output text
+aws[eu-north-1] resourcegroupstaggingapi get-resources --region us-east-1 --tag-filters Key=Project,Values=order-pool Key=Environment,Values=dev --query 'ResourceTagMappingList[].ResourceARN' --output text
+aws[eu-north-1] ec2 describe-volumes --filters Name=status,Values=available --query 'Volumes[].VolumeId' --output text
+aws[eu-north-1] ec2 describe-addresses --query 'Addresses[?AssociationId==`null`].AllocationId' --output text
