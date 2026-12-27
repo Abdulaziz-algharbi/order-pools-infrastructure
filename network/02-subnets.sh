@@ -57,6 +57,9 @@ done < <(aws ec2 describe-availability-zones \
 [[ "${#AVAILABILITY_ZONES[@]}" -ge 2 ]] || die "Region ${AWS_REGION} does not expose 2 Availability Zones — cannot build an ALB-ready subnet layout."
 log_info "Using AZs: ${AVAILABILITY_ZONES[0]}, ${AVAILABILITY_ZONES[1]}"
 
+# Called as "$(create_or_reuse_subnet ...)", and bash switches `set -e` off
+# inside $( ): each step that can fail needs its own `|| return 1`, or the
+# script would go on without a subnet and still say it's ready.
 create_or_reuse_subnet() {
   local index="$1" cidr="$2" az="$3"
   local name="${PROJECT}-${ENVIRONMENT}-public-${index}"
@@ -80,7 +83,7 @@ create_or_reuse_subnet() {
     --cidr-block "$cidr" \
     --availability-zone "$az" \
     --tag-specifications "$(tag_spec subnet "$name")" \
-    --query 'Subnet.SubnetId' --output text)"
+    --query 'Subnet.SubnetId' --output text)" || return 1
 
   # This is the other half of "public": a subnet only behaves as public
   # once (a) its route table sends 0.0.0.0/0 to an Internet Gateway
@@ -88,7 +91,7 @@ create_or_reuse_subnet() {
   # a public IP. This attribute automatically handles (b) for every
   # future instance, so nothing launched here can accidentally end up
   # without one.
-  aws ec2 modify-subnet-attribute --subnet-id "$subnet_id" --map-public-ip-on-launch
+  aws ec2 modify-subnet-attribute --subnet-id "$subnet_id" --map-public-ip-on-launch || return 1
 
   echo "$subnet_id"
 }
