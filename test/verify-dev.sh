@@ -291,6 +291,15 @@ else
 fi
 
 echo
+log_info "=== Billing alerts (billing/01-billing-alerts.sh) ==="
+BUDGET="$(aws budgets describe-budgets --region us-east-1 --account-id "$ACCOUNT_ID" \
+  --query "Budgets[?BudgetName=='${PROJECT}-monthly'].BudgetName" --output text 2>/dev/null || echo "")"
+check_nonempty "Monthly budget" "$BUDGET"
+ALERTS="$(aws budgets describe-notifications-for-budget --region us-east-1 --account-id "$ACCOUNT_ID" \
+  --budget-name "${PROJECT}-monthly" --output json 2>/dev/null | jq '.Notifications | length' || echo "0")"
+check_eq "The budget has its 4 alerts" "$ALERTS" "4"
+
+echo
 log_info "=========================================="
 log_info " ${PASS} passed, ${FAIL} failed"
 log_info "=========================================="

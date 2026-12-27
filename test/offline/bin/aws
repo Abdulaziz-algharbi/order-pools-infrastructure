@@ -213,6 +213,14 @@ case "$CALL" in
     echo '{"VerifiedForSendingStatus":true,"DkimAttributes":{"Status":"SUCCESS","Tokens":["t1","t2","t3"]},"MailFromAttributes":{"MailFromDomainStatus":"SUCCESS"}}' ;;
   "sesv2 get-account") echo False ;;
 
+  # --- billing ---
+  "budgets describe-budgets") if [[ "$FAKE_MODE" == "existing" ]]; then echo order-pool-monthly; else echo ""; fi ;;
+  "budgets describe-notifications-for-budget")
+    echo '{"Notifications":[{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":90.0,"ThresholdType":"PERCENTAGE","NotificationState":"ALARM"}]}' ;;
+  "ce get-anomaly-monitors") found "arn:aws:ce::111122223333:anomalymonitor/fake" ;;
+  "ce create-anomaly-monitor") echo "arn:aws:ce::111122223333:anomalymonitor/fake" ;;
+  "ce get-anomaly-subscriptions") found "arn:aws:ce::111122223333:anomalysubscription/fake" ;;
+
   # --- changes whose answer no script reads ---
   *" wait" \
   | "ec2 modify-"* | "ec2 attach-"* | "ec2 detach-"* | "ec2 create-route" | "ec2 associate-route-table" \
@@ -222,6 +230,8 @@ case "$CALL" in
   | "logs create-log-group" | "logs put-retention-policy" | "logs delete-log-group" \
   | "iam create-role" | "iam create-instance-profile" | "iam create-user" | "iam create-group" | "iam create-open-id-connect-provider" \
   | "iam put-"* | "iam attach-"* | "iam detach-"* | "iam add-"* | "iam remove-"* | "iam update-"* | "iam delete-"* \
+  | "budgets create-"* | "budgets update-budget" | "budgets delete-notification" \
+  | "ce create-anomaly-subscription" | "ce update-anomaly-subscription" \
   | "acm delete-certificate" | "s3 "* | "s3api create-bucket" | "s3api put-"* | "s3api delete-bucket" \
   | "cloudfront update-distribution" | "cloudfront delete-distribution" \
   | "sesv2 create-email-identity" | "sesv2 put-email-identity-mail-from-attributes") ;;

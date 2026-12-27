@@ -145,6 +145,21 @@ else
   row "SMTP IAM user" "<none>"
 fi
 
+section "Billing alerts (account-wide)"
+# "unknown" = this IAM user may not read billing.
+ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+BUDGET="$(aws budgets describe-budgets --region us-east-1 --account-id "$ACCOUNT_ID" \
+  --query "Budgets[?BudgetName=='${PROJECT}-monthly'].BudgetName" --output text 2>/dev/null || echo "unknown")"
+if [[ -z "$BUDGET" || "$BUDGET" == "None" ]]; then
+  row "Monthly budget" "<none> — run ./billing/01-billing-alerts.sh ${ENVIRONMENT}"
+elif [[ "$BUDGET" == "unknown" ]]; then
+  row "Monthly budget" "unknown"
+else
+  ALERTS="$(aws budgets describe-notifications-for-budget --region us-east-1 --account-id "$ACCOUNT_ID" \
+    --budget-name "$BUDGET" --output json 2>/dev/null | jq '.Notifications | length' || echo "?")"
+  row "Monthly budget" "${BUDGET} (${ALERTS} of 4 alerts)"
+fi
+
 section "DNS"
 row "Backend domain" "$BACKEND_DOMAIN"
 row "Frontend domain" "$FRONTEND_DOMAIN"

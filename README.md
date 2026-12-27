@@ -63,7 +63,7 @@ Frontend and backend infrastructure are independent of each other (either half c
 - `docker` (with buildx, as in Docker Desktop) and `node`/`npm` — not needed to provision infrastructure, but required to deploy the applications from a laptop: `backend/deploy-backend.sh` builds the backend's Docker image, `frontend/deploy-frontend.sh` builds the frontend with npm.
 - `gh` (GitHub CLI), logged in with the `workflow` scope (`gh auth login`) — only for `deploy-apps.sh`, which asks each app repo's GitHub Actions workflow to deploy (see [Dev deployment](#5-dev-deployment)).
 - An AWS account with `aws configure` (or `AWS_PROFILE`) already working — verify with `aws sts get-caller-identity`.
-- That identity (an IAM user you manage yourself; these scripts never change its permissions) needs full access to EC2 (which covers the load balancer), VPC, IAM, S3, CloudFront, Route 53, ACM, SSM, SES, **ECR** and **CloudWatch Logs**, plus `tag:GetResources` (for `destroy.sh`'s leftover check). When a service is added here, add its permission to that user too. To check actions before a run fails on one:
+- That identity (an IAM user you manage yourself; these scripts never change its permissions) needs full access to EC2 (which covers the load balancer), VPC, IAM, S3, CloudFront, Route 53, ACM, SSM, SES, **ECR** and **CloudWatch Logs**, plus `budgets:*` and `ce:*` ([billing alerts](#billing-alerts)) and `tag:GetResources` (for `destroy.sh`'s leftover check). When a service is added here, add its permission to that user too. To check actions before a run fails on one:
   `aws iam simulate-principal-policy --policy-source-arn "$(aws sts get-caller-identity --query Arn --output text)" --action-names ecr:CreateRepository logs:CreateLogGroup --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text`
 - A Route 53 hosted zone already created for your domain (NS/SOA records set at your registrar) — this project uses subdomains within an existing zone, it doesn't create the zone itself.
 - A MongoDB Atlas cluster — see [MongoDB Atlas](#14-mongodb-atlas). Not provisioned by this repo.
@@ -78,7 +78,7 @@ The very first script you run for a given environment prints the caller's AWS ac
 |---|---|---|
 | `config/common.env` | Yes | Values shared by every environment (project name, tag keys) |
 | `config/<env>.env` | Yes | Per-environment config: region, VPC/subnet CIDRs, instance type, root volume size, domain names |
-| `config/<env>.local.env` | **No** (gitignored) | Auto-generated account pin — see above |
+| `config/<env>.local.env` | **No** (gitignored) | Auto-generated account pin — see above — and the address for billing alerts |
 | `config/<env>.secrets.env` | **No** (gitignored) | Real application secrets (Atlas URI, JWT secrets, ...) — copy from the `.example` template and fill in |
 | `environments/<env>/outputs.env` | **No** (gitignored) | Local cache of resource IDs, for fast re-runs on your own machine |
 
@@ -301,6 +301,21 @@ Every teardown step tolerates the resource already being gone (a partial/interru
 
 Rough total for a `dev` environment left running continuously: **~$45-50/month**, dominated by the ALB (with its IPv4 addresses) and EC2, not by anything data-transfer-related. Running `./destroy.sh dev` between periods of active use (e.g. between demos) avoids paying for idle infrastructure — nothing here needs to stay up permanently just to preserve state, since all durable state is either in Atlas (external) or reproducible from `order-pools-app`/`order-pools-backend`'s own git history. Destroyed, dev costs only the Route 53 hosted zone (~$0.50/month): `destroy.sh` ends by listing anything still tagged with the environment (in its region and us-east-1), plus any unattached EBS volume or unassociated Elastic IP in the region, so a leftover shows up there rather than on the bill. While dev is destroyed, a push to `order-pools-backend` still runs its tests in CI, then skips the push and deploy with a warning.
 
+### Billing alerts
+
+```bash
+./billing/01-billing-alerts.sh dev     # once per AWS account; again after changing an amount or the address
+```
+
+It asks for an email address the first time and keeps it in `config/<env>.local.env` (gitignored: this repo is public). It sets up:
+
+- a **monthly budget** of `BUDGET_MONTHLY_USD` (`config/common.env`), with emails at 50%, 80% and 100% spent and when AWS forecasts the month will end above it (AWS needs about five weeks of usage before it forecasts). Credits and refunds aren't counted, or an account on free credits would never warn;
+- a **cost anomaly** alert: one email a day at most, when a service costs `ANOMALY_MIN_USD` or more above its usual (it needs about ten days of a service's history).
+
+These alerts only send email; they don't stop anything. AWS refreshes billing data a few times a day, so they arrive hours after the spending. They belong to the account, not to an environment, so `deploy.sh` doesn't create them and **`destroy.sh` leaves them on**: a leftover resource after a destroy is what they're there to catch.
+
+The IAM user running it needs `budgets:*` and `ce:*`, the account's root user must have turned on "IAM user and role access to Billing information", and Cost Explorer must have been opened once in the console.
+
 ## 18. Security considerations
 
 - **No NAT Gateway; EC2 in a public subnet.** The security group is the sole network boundary: inbound allowed only from the ALB's security group (never a CIDR, never SSH), outbound limited to 443/tcp (HTTPS — SSM, ECR image pulls and their S3 layer downloads, CloudWatch Logs, Docker's apt repository), 587/tcp (SMTP submission with STARTTLS to AWS SES — see [Email (AWS SES)](#19-email-aws-ses)), 80/tcp (HTTP — Ubuntu's own default apt archives; required in practice, since the packages bootstrap installs and their dependencies (ca-certificates, curl, jq, Docker's dependencies) are served from Ubuntu's plain-HTTP mirrors — apt verifies package integrity via signed release indices regardless of transport, so this doesn't weaken package integrity), 27017/tcp (MongoDB's wire protocol — the actual Atlas data connection, distinct from the DNS lookup `mongodb+srv://` uses to find it), and DNS (53/tcp+udp) scoped to the VPC CIDR only. None of these are narrowed to a smaller CIDR than `0.0.0.0/0`, because neither Ubuntu's mirrors, Atlas's cluster nodes, nor SES's SMTP endpoint publish a small, stable IP range to pin instead — the real security boundary for Atlas is its own Network Access allow-list and DB credentials, not this security group. This trades one layer of defense-in-depth (no network path to the instance at all) for real monthly savings, on the premise that the security group is airtight. Revisit for an environment with a lower risk tolerance for that trade-off.
@@ -312,11 +327,11 @@ Rough total for a `dev` environment left running continuously: **~$45-50/month**
 - **Single EC2 instance, in-place restart deploys.** No blue/green, no canary, no ASG — a deliberate, discussed trade-off for this project's current dev/demo stage (see [Backend deployment](#8-backend-deployment)). A failed deploy is a full outage on that one target until `rollback-backend.sh` runs; there is no redundancy to fail over to today.
 - **`destroy.sh`'s bucket-emptying policy is irreversible by design** — see [Destroying environments](#16-destroying-environments).
 
-### Planned: protection against abusive traffic and surprise bills (not built yet)
+### Planned: protection against abusive traffic and surprise bills (only the billing alerts are built)
 
 Decided 2026-12-21 for the initial cloud version: enough to keep malicious traffic (e.g. scripts browsing `GET /pools`) from exhausting the system, without over-engineering. At this stage an unexpected AWS bill is a bigger risk than downtime.
 
-- **Billing alarm first.** An AWS Budgets monthly cost budget with email alerts (e.g. at 50%, 80% and 100% of actual spend, and at 100% of *forecasted* spend), plus Cost Anomaly Detection. Both are free at this scale. Budgets is simpler than a CloudWatch billing alarm, which needs "Receive Billing Alerts" turned on and lives only in `us-east-1`.
+- **Billing alarm first: built**, see [Billing alerts](#billing-alerts).
 - **CloudFront in front of the API too** (today it fronts only the frontend; the API goes straight to the ALB). Shield Standard is automatic and free for every AWS account, and already covers the ALB; what CloudFront adds is absorbing network floods at the edge, before they reach the ALB and the one EC2 instance, and the option of caching anonymous reads later. When adding it:
   - Restrict the ALB security group's inbound rule to CloudFront's managed prefix list (`com.amazonaws.global.cloudfront.origin-facing`). Otherwise anyone can skip CloudFront and hit the ALB directly.
   - Change the backend's `app.set('trust proxy', 1)` to `2` (CloudFront + ALB). Otherwise every client looks like a CloudFront edge IP to Express, and the per-IP rate limits (backend `rate-limit.middleware.ts`) would lump everyone together.
