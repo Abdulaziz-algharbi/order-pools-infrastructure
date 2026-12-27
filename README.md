@@ -211,9 +211,13 @@ A GitHub Actions runner resolves AWS resource IDs exactly the way your laptop do
 
 **Namespace convention** (see `lib/state.sh` and `backend/env-to-ssm.sh`):
 - `/order-pool/<env>/state/...` — non-secret resource IDs (VPC, subnet, instance, ALB ARNs, ...), `String` type, written by every provisioning script.
-- `/order-pool/<env>/backend/...` — actual application secrets/config (`PORT`, `PROD_MONGO_URI`, `JWT_TOKEN_SECRET`, ...), `SecureString` type, written only by `env-to-ssm.sh` from your local `config/<env>.secrets.env`.
+- `/order-pool/<env>/backend/...` — actual application secrets/config (`PORT`, `STAGING_MONGO_URI`, `JWT_TOKEN_SECRET`, ...), `SecureString` type, written only by `env-to-ssm.sh` from your local `config/<env>.secrets.env`.
 
 These must stay separate: `deploy-remote.sh.tmpl` builds the app's `.env` file with `get-parameters-by-path` against the `backend/` branch specifically — if resource-ID state ever lived there too, every deploy would leak junk keys like `instance-id=i-0abc...` into the running app's environment. (This exact bug existed briefly during development and was caught and fixed before Phase 6.)
+
+**The secrets file is the truth.** `env-to-ssm.sh` makes the `backend/` branch match it exactly: it sends every value and removes a parameter the file no longer sets (or leaves blank). It checks the whole file first, so a malformed one changes nothing. The app picks changes up on its next deploy.
+
+**Dev runs with `APP_MODE=STAGING`**, prod alone with `PROD`; `env-to-ssm.sh` refuses `PROD` anywhere else. The mode names the Cloudinary folder the backend cleans of images its database doesn't use, so two environments with the same mode would delete each other's images.
 
 Never commit `config/<env>.secrets.env` — it's gitignored. Only `config/<env>.secrets.env.example` (blank template) is tracked.
 
@@ -248,7 +252,7 @@ Both work because the instance's IAM role (`iam/01-ec2-instance-role.sh`) has `A
 1. Create a cluster (M0 free tier is fine for dev — it's still a replica set, so Mongoose transactions work exactly like the M10+ dedicated tier).
 2. Database Access → create a DB user scoped to the `order-pool` database.
 3. **Network Access**: allow-list the backend EC2 instance's public IP — get it from `./status.sh <env>` (row "EC2 public IP") or the output of `backend/01-ec2-instance.sh`. This is the instance's *own* public IP, not a NAT Gateway Elastic IP, because this project has no NAT Gateway (see [Security considerations](#18-security-considerations)). It stays stable for the life of a running instance, but **will change if the instance is ever terminated and relaunched** — re-check and update Atlas's allow-list if that happens. `deploy-apps.sh` (run by `deploy.sh`) prints the current IP and waits for you to confirm it's there before deploying the backend.
-4. Grab the `mongodb+srv://` connection string and put it, with the real password, into `config/<env>.secrets.env`'s `PROD_MONGO_URI` — no `replicaSet=`/`directConnection=` query params needed (unlike local dev's single-node replica set), since an Atlas cluster's SRV record already encodes everything the driver needs.
+4. Grab the `mongodb+srv://` connection string and put it, with the real password, into `config/<env>.secrets.env`'s `STAGING_MONGO_URI` (`PROD_MONGO_URI` for prod) — no `replicaSet=`/`directConnection=` query params needed (unlike local dev's single-node replica set), since an Atlas cluster's SRV record already encodes everything the driver needs.
 
 ## 15. Troubleshooting
 

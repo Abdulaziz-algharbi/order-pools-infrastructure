@@ -42,6 +42,10 @@ run_step() {
   echo
 }
 
+# First, so that a mistake in it shows now and not after everything is built.
+if [[ -f "${INFRA_ROOT}/config/${ENVIRONMENT}.secrets.env" ]]; then
+  run_step "Checking the backend's settings file" "${INFRA_ROOT}/backend/env-to-ssm.sh" "$ENVIRONMENT" --check
+fi
 run_step "Network: VPC"                     "${INFRA_ROOT}/network/01-vpc.sh" "$ENVIRONMENT"
 run_step "Network: subnets"                 "${INFRA_ROOT}/network/02-subnets.sh" "$ENVIRONMENT"
 run_step "Network: Internet Gateway"        "${INFRA_ROOT}/network/03-internet-gateway.sh" "$ENVIRONMENT"

@@ -16,7 +16,7 @@
 # Everything here is written under /<project>/<env>/state/<key> — a
 # dedicated branch, deliberately kept separate from
 # /<project>/<env>/backend/<KEY>, which is where env-to-ssm.sh puts
-# actual application secrets (PORT, PROD_MONGO_URI, JWT_TOKEN_SECRET,
+# actual application secrets (PORT, STAGING_MONGO_URI, JWT_TOKEN_SECRET,
 # ...). deploy-remote.sh.tmpl builds the app's .env file with
 # `get-parameters-by-path --path /<project>/<env>/backend/` — if
 # resource-ID state lived under that same prefix, every deploy would

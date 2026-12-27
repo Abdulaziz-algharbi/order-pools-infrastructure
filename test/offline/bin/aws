@@ -21,11 +21,12 @@ SERVICE="${1:-}"; OPERATION="${2:-}"
 CALL="${SERVICE} ${OPERATION}"
 ARGS=("$@")
 
-# opt --name — the value following an option, or nothing.
+# opt --name — the value of an option (--name value or --name=value).
 opt() {
   local i
   for ((i = 0; i < ${#ARGS[@]}; i++)); do
-    if [[ "${ARGS[$i]}" == "$1" ]]; then echo "${ARGS[$((i + 1))]:-}"; return; fi
+    if [[ "${ARGS[$i]}" == "$1" ]]; then printf '%s\n' "${ARGS[$((i + 1))]:-}"; return; fi
+    if [[ "${ARGS[$i]}" == "$1="* ]]; then printf '%s\n' "${ARGS[$i]#*=}"; return; fi
   done
 }
 QUERY="$(opt --query)"
@@ -94,6 +95,7 @@ case "$CALL" in
       "Parameters[].Name") jq -r '[.Parameters[].Name] | join("\t")' <<<"$json" ;;
       *) echo "$line" >> "${FAKE_DIR}/unanswered"; exit 97 ;;
     esac ;;
+  "ssm delete-parameter") rm "$(param_file "$(opt --name)")" ;;
   "ssm delete-parameters")
     after=0
     for a in "$@"; do

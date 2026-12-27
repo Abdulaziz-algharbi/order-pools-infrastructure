@@ -346,7 +346,7 @@ BACKEND_POLICY=$(jq -n \
 put_policy "$BACKEND_ROLE_NAME" "${PROJECT}-${ENVIRONMENT}-backend-scope" "$BACKEND_POLICY"
 # Secrets read permission (SecureString) — kept as its own statement via
 # a second put-role-policy call would be equivalent; combined here isn't
-# possible since PROD_MONGO_URI etc. need KMS decrypt implicitly granted
+# possible since STAGING_MONGO_URI etc. need KMS decrypt implicitly granted
 # by the default aws/ssm key policy (see iam/01-ec2-instance-role.sh's
 # note on this) — no extra kms:Decrypt statement required.
 BACKEND_SECRETS_POLICY=$(jq -n --arg secretsArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/backend/*" '{
