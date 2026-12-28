@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
+# shellcheck source=lib/cloudfront.sh
+source "${INFRA_ROOT}/lib/cloudfront.sh"
 
 BUCKET_NAME="$(get_output "$ENVIRONMENT" frontend/bucket-name)"
 CERT_ARN="$(get_output "$ENVIRONMENT" dns-tls/frontend-cert-arn)"
@@ -39,100 +41,92 @@ fi
 put_output "$ENVIRONMENT" "frontend/oac-id" "$OAC_ID"
 
 # =====================================================================
+# Security headers, added to every answer: what the browser may do with
+# our pages. If the app starts using another site, add it here first, or
+# the browser refuses it (it says so in the console).
+#   Content-Security-Policy  scripts only from our own files, so injected
+#                            ones don't run; images also from Cloudinary;
+#                            requests only to our API and to Cloudinary's
+#                            upload. Inline styles are allowed: the UI
+#                            library positions menus and dialogs with them.
+#   frame-ancestors, X-Frame-Options  no other site can show ours in a
+#                            frame and trick someone into clicking.
+#   Strict-Transport-Security  HTTPS only, remembered for a year.
+# =====================================================================
+CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob: https://res.cloudinary.com; font-src 'self' data:; \
+connect-src 'self' https://${BACKEND_DOMAIN} https://api.cloudinary.com; \
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+HEADERS_NAME="${PROJECT}-${ENVIRONMENT}-frontend-headers"
+HEADERS="$(jq -n --arg name "$HEADERS_NAME" --arg csp "$CSP" '{
+  Name: $name,
+  Comment: "OrderPool frontend security headers",
+  SecurityHeadersConfig: {
+    ContentSecurityPolicy: { Override: true, ContentSecurityPolicy: $csp },
+    StrictTransportSecurity: { Override: true, AccessControlMaxAgeSec: 31536000, IncludeSubdomains: false, Preload: false },
+    ContentTypeOptions: { Override: true },
+    FrameOptions: { Override: true, FrameOption: "DENY" },
+    ReferrerPolicy: { Override: true, ReferrerPolicy: "strict-origin-when-cross-origin" }
+  }
+}')"
+HEADERS_ID="$(aws cloudfront list-response-headers-policies --type custom \
+  --query "ResponseHeadersPolicyList.Items[?ResponseHeadersPolicy.ResponseHeadersPolicyConfig.Name=='${HEADERS_NAME}'].ResponseHeadersPolicy.Id | [0]" --output text)"
+if [[ -n "$HEADERS_ID" && "$HEADERS_ID" != "None" ]]; then
+  log_info "Applying the security headers (${HEADERS_ID})..."
+  HEADERS_ETAG="$(aws cloudfront get-response-headers-policy --id "$HEADERS_ID" --query 'ETag' --output text)"
+  aws cloudfront update-response-headers-policy --id "$HEADERS_ID" --if-match "$HEADERS_ETAG" \
+    --response-headers-policy-config "$HEADERS" >/dev/null
+else
+  log_info "Creating the security headers..."
+  HEADERS_ID="$(aws cloudfront create-response-headers-policy --response-headers-policy-config "$HEADERS" \
+    --query 'ResponseHeadersPolicy.Id' --output text)"
+fi
+put_output "$ENVIRONMENT" "frontend/headers-policy-id" "$HEADERS_ID"
+
+# =====================================================================
 # The distribution itself
 # =====================================================================
-log_info "Checking for an existing distribution serving ${FRONTEND_DOMAIN}..."
-DIST_ID="$(aws cloudfront list-distributions \
-  --query "DistributionList.Items[?Aliases.Items && contains(Aliases.Items, '${FRONTEND_DOMAIN}')].Id | [0]" \
-  --output text 2>/dev/null || true)"
-
-if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
-  log_info "Found existing distribution: ${DIST_ID} — reusing it."
-  log_info "(This script does not update an existing distribution's config — edit and re-run manually via 'aws cloudfront update-distribution' if settings below ever need to change.)"
-else
-  log_info "Creating CloudFront distribution for ${FRONTEND_DOMAIN}..."
-
-  # CachingOptimized (Id 658327ea-f89d-4fab-a63d-7e88639e58f6) is one of
-  # AWS's own predefined, account-independent managed cache policies —
-  # the same ID on every AWS account on earth, not a resource this
-  # project created. It's the standard choice for a static SPA: caches
-  # based on the URL only (no cookies/headers/query strings affect the
-  # cache key), long TTLs by default, gzip/brotli compression.
-  readonly CACHING_OPTIMIZED_POLICY_ID="658327ea-f89d-4fab-a63d-7e88639e58f6"
-
-  DIST_CONFIG_FILE="$(mktemp)"
-  trap 'rm -f "$DIST_CONFIG_FILE"' EXIT
-  jq -n \
-    --arg callerRef "${PROJECT}-${ENVIRONMENT}-$(date -u +%s)" \
-    --arg comment "OrderPool ${ENVIRONMENT} frontend" \
-    --arg originId "$ORIGIN_ID" \
-    --arg originDomain "$BUCKET_REGIONAL_DOMAIN" \
-    --arg oacId "$OAC_ID" \
-    --arg alias "$FRONTEND_DOMAIN" \
-    --arg certArn "$CERT_ARN" \
-    --arg cachePolicyId "$CACHING_OPTIMIZED_POLICY_ID" \
-    '{
-      CallerReference: $callerRef,
-      Comment: $comment,
-      Enabled: true,
-      DefaultRootObject: "index.html",
-      Origins: {
-        Quantity: 1,
-        Items: [{
-          Id: $originId,
-          DomainName: $originDomain,
-          OriginAccessControlId: $oacId,
-          S3OriginConfig: { OriginAccessIdentity: "" }
-        }]
-      },
-      DefaultCacheBehavior: {
-        TargetOriginId: $originId,
-        ViewerProtocolPolicy: "redirect-to-https",
-        AllowedMethods: { Quantity: 2, Items: ["GET","HEAD"], CachedMethods: { Quantity: 2, Items: ["GET","HEAD"] } },
-        Compress: true,
-        CachePolicyId: $cachePolicyId
-      },
-      # SPA client-side routing: React Router paths like /retailer/pools
-      # are not real S3 keys, so S3 (via CloudFront) returns a 403 (the
-      # object literally does not exist, and this bucket denies listing)
-      # for them. Rewriting both 403 and 404 to /index.html with a 200
-      # is what lets the client-side router take over instead of the
-      # visitor seeing a raw error page on refresh/deep link.
-      CustomErrorResponses: {
-        Quantity: 2,
-        Items: [
-          { ErrorCode: 403, ResponseCode: "200", ResponsePagePath: "/index.html", ErrorCachingMinTTL: 10 },
-          { ErrorCode: 404, ResponseCode: "200", ResponsePagePath: "/index.html", ErrorCachingMinTTL: 10 }
-        ]
-      },
-      Aliases: { Quantity: 1, Items: [$alias] },
-      ViewerCertificate: {
-        ACMCertificateArn: $certArn,
-        SSLSupportMethod: "sni-only",
-        MinimumProtocolVersion: "TLSv1.2_2021"
-      },
-      # PriceClass_100 = US/Canada/Europe edge locations only — the
-      # cheapest tier. Fine for a dev/demo audience; widen to
-      # PriceClass_All (all edge locations worldwide, higher cost) later
-      # if/when there is a genuinely global audience to serve.
-      PriceClass: "PriceClass_100"
-    }' > "$DIST_CONFIG_FILE"
-
-  DIST_ID="$(aws cloudfront create-distribution --distribution-config "file://${DIST_CONFIG_FILE}" \
-    --query 'Distribution.Id' --output text)"
-
-  # A first distribution deploy propagates to every edge location
-  # worldwide — this routinely takes 5-15+ minutes. There is no faster
-  # path; this is CloudFront's own deployment process, not something
-  # this script controls.
-  log_info "Waiting for the distribution to finish deploying globally (this is genuinely slow — often 5-15+ minutes)..."
-  aws cloudfront wait distribution-deployed --id "$DIST_ID"
-fi
-
-DIST_DOMAIN_NAME="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.DomainName' --output text)"
-put_output "$ENVIRONMENT" "frontend/distribution-id" "$DIST_ID"
-put_output "$ENVIRONMENT" "frontend/distribution-domain-name" "$DIST_DOMAIN_NAME"
-
-log_info "Distribution ready: ${DIST_DOMAIN_NAME} (id: ${DIST_ID})"
-log_info "Verify manually:  aws cloudfront get-distribution --id ${DIST_ID} --query 'Distribution.Status'"
-log_info "Next: frontend/03-bucket-policy.sh (grants THIS distribution read access to the bucket)."
+# CachingOptimized: AWS's own cache policy for static files, with the same
+# ID in every account. Caches by URL only, and compresses.
+readonly CACHING_OPTIMIZED_POLICY_ID="658327ea-f89d-4fab-a63d-7e88639e58f6"
+SETTINGS="$(jq -n \
+  --arg comment "OrderPool ${ENVIRONMENT} frontend" \
+  --arg originId "$ORIGIN_ID" \
+  --arg originDomain "$BUCKET_REGIONAL_DOMAIN" \
+  --arg oacId "$OAC_ID" \
+  --arg alias "$FRONTEND_DOMAIN" \
+  --arg certArn "$CERT_ARN" \
+  --arg cachePolicyId "$CACHING_OPTIMIZED_POLICY_ID" \
+  --arg headersId "$HEADERS_ID" \
+  '{
+    Comment: $comment,
+    Enabled: true,
+    DefaultRootObject: "index.html",
+    Origins: { Quantity: 1, Items: [{
+      Id: $originId,
+      DomainName: $originDomain,
+      OriginAccessControlId: $oacId,
+      S3OriginConfig: { OriginAccessIdentity: "" }
+    }]},
+    DefaultCacheBehavior: {
+      TargetOriginId: $originId,
+      ViewerProtocolPolicy: "redirect-to-https",
+      AllowedMethods: { Quantity: 2, Items: ["GET","HEAD"], CachedMethods: { Quantity: 2, Items: ["GET","HEAD"] } },
+      Compress: true,
+      CachePolicyId: $cachePolicyId,
+      ResponseHeadersPolicyId: $headersId
+    },
+    # A path like /retailer/pools exists only in the app (React Router), so
+    # S3 answers 403 for it. Sending index.html instead lets the app take
+    # over after a refresh or from a shared link.
+    CustomErrorResponses: { Quantity: 2, Items: [
+      { ErrorCode: 403, ResponseCode: "200", ResponsePagePath: "/index.html", ErrorCachingMinTTL: 10 },
+      { ErrorCode: 404, ResponseCode: "200", ResponsePagePath: "/index.html", ErrorCachingMinTTL: 10 }
+    ]},
+    Aliases: { Quantity: 1, Items: [$alias] },
+    ViewerCertificate: { ACMCertificateArn: $certArn, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021" },
+    # The cheapest tier: edge locations in North America and Europe.
+    PriceClass: "PriceClass_100"
+  }')"
+ensure_distribution frontend "$FRONTEND_DOMAIN" "$SETTINGS"
+log_info "Next: frontend/03-bucket-policy.sh (lets this distribution read the bucket)."

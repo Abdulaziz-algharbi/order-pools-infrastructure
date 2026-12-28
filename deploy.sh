@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/init.sh"
+# shellcheck source=lib/alerts.sh
+source "${INFRA_ROOT}/lib/alerts.sh"
 
 # --- Scope: infrastructure only, never application code ---------------
 # This provisions AWS resources (network, IAM, EC2, ALB, ACM, Route 53,
@@ -31,6 +33,8 @@ run_step() {
 if [[ -f "${INFRA_ROOT}/config/${ENVIRONMENT}.secrets.env" ]]; then
   run_step "Checking the backend's settings file" "${INFRA_ROOT}/backend/env-to-ssm.sh" "$ENVIRONMENT" --check
 fi
+# Asked now rather than twenty minutes in (used by the alarms).
+require_alert_email
 run_step "Network: VPC"                     "${INFRA_ROOT}/network/01-vpc.sh" "$ENVIRONMENT"
 run_step "Network: subnets"                 "${INFRA_ROOT}/network/02-subnets.sh" "$ENVIRONMENT"
 run_step "Network: Internet Gateway"        "${INFRA_ROOT}/network/03-internet-gateway.sh" "$ENVIRONMENT"
@@ -43,7 +47,9 @@ run_step "Backend: CloudWatch log group"    "${INFRA_ROOT}/backend/06-log-group.
 run_step "DNS/TLS: backend ACM certificate" "${INFRA_ROOT}/dns-tls/01-acm-backend.sh" "$ENVIRONMENT"
 run_step "Backend: target group"            "${INFRA_ROOT}/backend/03-target-group.sh" "$ENVIRONMENT"
 run_step "Backend: ALB"                     "${INFRA_ROOT}/backend/04-alb.sh" "$ENVIRONMENT"
+run_step "Backend: CloudFront distribution" "${INFRA_ROOT}/backend/08-cloudfront.sh" "$ENVIRONMENT"
 run_step "DNS/TLS: backend Route 53 record" "${INFRA_ROOT}/dns-tls/02-route53-backend-record.sh" "$ENVIRONMENT"
+run_step "Backend: alarms"                  "${INFRA_ROOT}/backend/07-alarms.sh" "$ENVIRONMENT"
 run_step "Frontend: S3 bucket"              "${INFRA_ROOT}/frontend/01-s3-bucket.sh" "$ENVIRONMENT"
 run_step "DNS/TLS: frontend ACM certificate" "${INFRA_ROOT}/dns-tls/03-acm-frontend.sh" "$ENVIRONMENT"
 run_step "Frontend: CloudFront distribution" "${INFRA_ROOT}/frontend/02-cloudfront.sh" "$ENVIRONMENT"

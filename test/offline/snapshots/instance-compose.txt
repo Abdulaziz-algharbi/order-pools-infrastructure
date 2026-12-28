@@ -9,6 +9,7 @@ services:
         format: raw
     environment:
       PORT: "8000"
+      TRUSTED_PROXIES: "2"
     restart: unless-stopped
     stop_grace_period: 10s
     logging:

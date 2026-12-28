@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
+# shellcheck source=lib/alerts.sh
+source "${INFRA_ROOT}/lib/alerts.sh"
 
 # --- What this does: two smoke detectors for the AWS bill --------------
 #   1. A monthly BUDGET (AWS Budgets): emails when this month's spending
@@ -25,22 +27,7 @@ for v in BUDGET_MONTHLY_USD ANOMALY_MIN_USD; do
   [[ "${!v:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "${v} must be a number of US dollars in config/common.env (got '${!v:-}')."
 done
 
-# --- Who gets the email ------------------------------------------------
-# A personal address, and this repo is public: so it's kept in
-# config/<env>.local.env (gitignored, next to the account pin, and already
-# loaded by check_account_region), and asked for the first time.
-LOCAL_FILE="${INFRA_ROOT}/config/${ENVIRONMENT}.local.env"
-readonly EMAIL_PATTERN='^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$'
-if [[ -z "${BILLING_ALERT_EMAIL:-}" ]]; then
-  read -r -p "Email address for billing alerts: " BILLING_ALERT_EMAIL
-  [[ "$BILLING_ALERT_EMAIL" =~ $EMAIL_PATTERN ]] || die "'${BILLING_ALERT_EMAIL}' isn't an email address."
-  # On a line of its own, even if the file was edited by hand and its last
-  # line (the account pin) has no line break.
-  [[ -z "$(tail -c 1 "$LOCAL_FILE")" ]] || echo >> "$LOCAL_FILE"
-  echo "BILLING_ALERT_EMAIL=${BILLING_ALERT_EMAIL}" >> "$LOCAL_FILE"
-  log_info "Saved in config/${ENVIRONMENT}.local.env (never committed) — change it there and re-run."
-fi
-[[ "$BILLING_ALERT_EMAIL" =~ $EMAIL_PATTERN ]] || die "BILLING_ALERT_EMAIL in config/${ENVIRONMENT}.local.env isn't an email address."
+require_alert_email
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 # Billing is a global service whose API lives in us-east-1 only.
@@ -60,7 +47,7 @@ BUDGET="$(jq -n --arg name "$BUDGET_NAME" --arg amount "$BUDGET_MONTHLY_USD" '{
   BudgetLimit: { Amount: $amount, Unit: "USD" },
   CostTypes: { IncludeCredit: false, IncludeRefund: false }
 }')"
-SUBSCRIBERS="$(jq -n --arg email "$BILLING_ALERT_EMAIL" '[{ SubscriptionType: "EMAIL", Address: $email }]')"
+SUBSCRIBERS="$(jq -n --arg email "$ALERT_EMAIL" '[{ SubscriptionType: "EMAIL", Address: $email }]')"
 # AWS allows at most five per budget.
 NOTIFICATIONS="$(jq -n '[["ACTUAL",50],["ACTUAL",80],["ACTUAL",100],["FORECASTED",100]]
   | map({ NotificationType: .[0], Threshold: .[1], ThresholdType: "PERCENTAGE", ComparisonOperator: "GREATER_THAN" })')"
@@ -119,7 +106,7 @@ fi
 SUBSCRIPTION_NAME="${PROJECT}-cost-anomalies"
 THRESHOLD="$(jq -n --arg usd "$ANOMALY_MIN_USD" \
   '{ Dimensions: { Key: "ANOMALY_TOTAL_IMPACT_ABSOLUTE", MatchOptions: ["GREATER_THAN_OR_EQUAL"], Values: [$usd] } }')"
-ANOMALY_SUBSCRIBERS="$(jq -n --arg email "$BILLING_ALERT_EMAIL" '[{ Type: "EMAIL", Address: $email }]')"
+ANOMALY_SUBSCRIBERS="$(jq -n --arg email "$ALERT_EMAIL" '[{ Type: "EMAIL", Address: $email }]')"
 SUBSCRIPTION_ARN="$(aws ce get-anomaly-subscriptions --region "$BILLING_REGION" \
   --query "AnomalySubscriptions[?SubscriptionName=='${SUBSCRIPTION_NAME}'].SubscriptionArn | [0]" --output text)"
 if [[ -z "$SUBSCRIPTION_ARN" || "$SUBSCRIPTION_ARN" == "None" ]]; then

@@ -17,6 +17,8 @@
 set -- "${1:-dev}"
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
+# shellcheck source=lib/alerts.sh
+source "${INFRA_ROOT}/lib/alerts.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 
@@ -85,10 +87,10 @@ check_nonempty "ALB security group exists" "$ALB_SG_ID"
 check_nonempty "Backend security group exists" "$BACKEND_SG_ID"
 
 if [[ -n "$ALB_SG_ID" && "$ALB_SG_ID" != "None" ]]; then
-  for port in 80 443; do
-    OPEN="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" --query "length(SecurityGroups[0].IpPermissions[?ToPort==\`${port}\`])" --output text 2>/dev/null || echo "0")"
-    check_eq "ALB SG allows ${port}/tcp inbound" "$OPEN" "1"
-  done
+  FROM_CLOUDFRONT="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" --query "length(SecurityGroups[0].IpPermissions[?ToPort==\`443\`].PrefixListIds[])" --output text 2>/dev/null || echo "0")"
+  check_eq "ALB SG lets CloudFront in" "$FROM_CLOUDFRONT" "1"
+  FROM_ANYONE="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" --query "length(SecurityGroups[0].IpPermissions[].[IpRanges, Ipv6Ranges, UserIdGroupPairs][][])" --output text 2>/dev/null || echo "?")"
+  check_eq "and nobody else" "$FROM_ANYONE" "0"
 fi
 
 if [[ -n "$BACKEND_SG_ID" && "$BACKEND_SG_ID" != "None" ]]; then
@@ -175,8 +177,6 @@ if [[ -n "$ALB_ARN" && "$ALB_ARN" != "None" ]]; then
   check_eq "ALB is active" "$ALB_STATE" "active"
   L443="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" --query "length(Listeners[?Port==\`443\`])" --output text 2>/dev/null || echo "0")"
   check_eq "ALB has an HTTPS:443 listener" "$L443" "1"
-  L80="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" --query "length(Listeners[?Port==\`80\`])" --output text 2>/dev/null || echo "0")"
-  check_eq "ALB has an HTTP:80 (redirect) listener" "$L80" "1"
 fi
 
 HOSTED_ZONE_ID="$(get_output "$ENVIRONMENT" dns-tls/hosted-zone-id)"
@@ -205,14 +205,14 @@ if [[ -n "$FRONTEND_CERT_ARN" && "$FRONTEND_CERT_ARN" != "None" ]]; then
   check_eq "Frontend ACM certificate is ISSUED (us-east-1)" "$FCERT_STATUS" "ISSUED"
 fi
 
-DIST_ID="$(get_output "$ENVIRONMENT" frontend/distribution-id)"
-check_nonempty "CloudFront distribution recorded" "$DIST_ID"
-if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
-  DIST_STATUS="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.Status' --output text 2>/dev/null || echo "")"
-  check_eq "CloudFront distribution is Deployed" "$DIST_STATUS" "Deployed"
-  DIST_ENABLED="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.DistributionConfig.Enabled' --output text 2>/dev/null || echo "")"
-  check_eq "CloudFront distribution is enabled" "$DIST_ENABLED" "True"
-fi
+for app in backend frontend; do
+  DIST_ID="$(get_output "$ENVIRONMENT" "${app}/distribution-id")"
+  check_nonempty "CloudFront distribution recorded (${app})" "$DIST_ID"
+  if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]]; then
+    DIST_STATE="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.[Status,DistributionConfig.Enabled]' --output text 2>/dev/null || echo "")"
+    check_eq "CloudFront distribution is deployed and enabled (${app})" "$DIST_STATE" $'Deployed\tTrue'
+  fi
+done
 
 if [[ -n "$HOSTED_ZONE_ID" && "$HOSTED_ZONE_ID" != "None" ]]; then
   FRONTEND_RR="$(aws route53 list-resource-record-sets --hosted-zone-id "$HOSTED_ZONE_ID" --query "length(ResourceRecordSets[?Name=='${FRONTEND_DOMAIN}.' && Type=='A'])" --output text 2>/dev/null || echo "0")"
@@ -230,6 +230,13 @@ log_info "=== Application deployment ==="
 PARAM_COUNT="$(aws ssm get-parameters-by-path --path "/${PROJECT}/${ENVIRONMENT}/backend/" --output json 2>/dev/null | jq '.Parameters | length' || echo "0")"
 if [[ "$PARAM_COUNT" -gt 0 ]]; then pass "Backend secrets present in SSM Parameter Store (${PARAM_COUNT} parameters)"; else fail "No backend secrets found under /${PROJECT}/${ENVIRONMENT}/backend/"; fi
 
+ALARMS_ON="$(aws cloudwatch describe-alarms --alarm-names "${ALARM_NAMES[@]}" \
+  --query 'length(MetricAlarms[?ActionsEnabled])' --output text 2>/dev/null || echo "0")"
+check_eq "The 4 alarms are there" "$ALARMS_ON" "4"
+CONFIRMED="$(aws sns list-subscriptions-by-topic --topic-arn "arn:aws:sns:${AWS_REGION}:${ACCOUNT_ID}:${PROJECT}-${ENVIRONMENT}-alarms" \
+  --query "length(Subscriptions[?starts_with(SubscriptionArn, 'arn:')])" --output text 2>/dev/null || echo "0")"
+if [[ "$CONFIRMED" -ge 1 ]]; then pass "Someone confirmed the alarm emails"; else fail "Nobody confirmed the alarm emails"; fi
+
 if command -v curl >/dev/null 2>&1; then
   BACKEND_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${BACKEND_DOMAIN}/ping" 2>/dev/null || echo "000")"
   check_eq "GET https://${BACKEND_DOMAIN}/ping returns 200" "$BACKEND_CODE" "200"
@@ -240,6 +247,14 @@ if command -v curl >/dev/null 2>&1; then
 
   FRONTEND_CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "https://${FRONTEND_DOMAIN}/" 2>/dev/null || echo "000")"
   check_eq "GET https://${FRONTEND_DOMAIN}/ returns 200" "$FRONTEND_CODE" "200"
+  CSP_LINES="$(curl -sI --max-time 10 "https://${FRONTEND_DOMAIN}/" 2>/dev/null | grep -ci '^content-security-policy:' || true)"
+  check_eq "The frontend sends its security headers" "$CSP_LINES" "1"
+  ALB_DNS_NAME="$(get_output "$ENVIRONMENT" backend/alb-dns-name)"
+  # 28 is curl's "timed out": the firewall drops us. Any other failure
+  # (an unknown name, say) would prove nothing.
+  DIRECT=0
+  curl -sk -o /dev/null --max-time 5 "https://${ALB_DNS_NAME}/ping" 2>/dev/null || DIRECT=$?
+  check_eq "The load balancer can't be called directly" "$DIRECT" "28"
 else
   log_warn "curl not found — skipping live HTTP checks."
 fi

@@ -2,6 +2,12 @@
 FAILURE_HINT="some resources may already be gone; ./status.sh shows what remains, and re-running this script is safe (every step tolerates a resource already being absent)"
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/init.sh"
+# shellcheck source=lib/alerts.sh
+source "${INFRA_ROOT}/lib/alerts.sh"
+# shellcheck source=lib/acm.sh
+source "${INFRA_ROOT}/lib/acm.sh"
+# shellcheck source=lib/cloudfront.sh
+source "${INFRA_ROOT}/lib/cloudfront.sh"
 
 # =====================================================================
 # S3 BUCKET DESTRUCTION POLICY (documented per project requirement):
@@ -24,7 +30,7 @@ log_warn "  VPC, subnets, Internet Gateway, route table, security groups,"
 log_warn "  IAM role/instance profile, EC2 instance, ALB + target group,"
 log_warn "  ACM certificates, Route 53 records, the frontend S3 bucket (emptied first),"
 log_warn "  ECR image repository (with its images), CloudWatch log group (with its logs),"
-log_warn "  CloudFront distribution, SES SMTP IAM user/group."
+log_warn "  CloudFront distributions, alarms, SES SMTP IAM user/group."
 log_warn "This cannot be undone."
 echo
 read -r -p "Type the environment name ('${ENVIRONMENT}') to confirm: " CONFIRM_REPLY
@@ -86,36 +92,38 @@ empty_and_delete_bucket() {
 
 HOSTED_ZONE_ID="$(get_output "$ENVIRONMENT" dns-tls/hosted-zone-id)"
 
+log_info "--- Alarms ---"
+# First, or they'd report everything below as an outage. The topic they
+# write to stays: it's free, and the address would have to be confirmed
+# again. Their metric filters go with the log group.
+ALARMS="$(aws cloudwatch describe-alarms --alarm-names "${ALARM_NAMES[@]}" --query 'MetricAlarms[].AlarmName' --output text)"
+if [[ -n "$ALARMS" && "$ALARMS" != "None" ]]; then
+  log_info "Deleting ${ALARMS//$'\t'/, }..."
+  # shellcheck disable=SC2086 # one word per alarm
+  aws cloudwatch delete-alarms --alarm-names $ALARMS
+else
+  log_warn "No alarms found — skipping."
+fi
+echo
+
 log_info "--- DNS records ---"
 delete_alias_record_if_exists "$HOSTED_ZONE_ID" "$FRONTEND_DOMAIN"
 delete_alias_record_if_exists "$HOSTED_ZONE_ID" "$BACKEND_DOMAIN"
 echo
 
-log_info "--- CloudFront distribution ---"
-DIST_ID="$(get_output "$ENVIRONMENT" frontend/distribution-id)"
-if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]] && aws cloudfront get-distribution --id "$DIST_ID" >/dev/null 2>&1; then
-  # A distribution must be DISABLED, and that disable must finish
-  # deploying, before AWS will allow deleting it — the same slow
-  # (5-15+ minute) global propagation as creating one, unavoidable here.
-  GET_JSON="$(aws cloudfront get-distribution-config --id "$DIST_ID")"
-  ENABLED="$(jq -r '.DistributionConfig.Enabled' <<<"$GET_JSON")"
-  if [[ "$ENABLED" == "true" ]]; then
-    log_info "Disabling distribution ${DIST_ID} (required before deletion)..."
-    ETAG="$(jq -r '.ETag' <<<"$GET_JSON")"
-    DISABLED_CONFIG_FILE="$(mktemp)"
-    jq '.DistributionConfig.Enabled = false | .DistributionConfig' <<<"$GET_JSON" > "$DISABLED_CONFIG_FILE"
-    aws cloudfront update-distribution --id "$DIST_ID" --if-match "$ETAG" --distribution-config "file://${DISABLED_CONFIG_FILE}" >/dev/null
-    rm -f "$DISABLED_CONFIG_FILE"
-    log_info "Waiting for the disable to finish deploying globally (slow — often 5-15+ minutes)..."
-    aws cloudfront wait distribution-deployed --id "$DIST_ID"
-  else
-    log_info "Distribution is already disabled."
-  fi
-  FINAL_ETAG="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'ETag' --output text)"
-  log_info "Deleting distribution ${DIST_ID}..."
-  aws cloudfront delete-distribution --id "$DIST_ID" --if-match "$FINAL_ETAG"
-else
-  log_warn "No CloudFront distribution found — skipping."
+log_info "--- CloudFront distributions ---"
+API_DIST_ID="$(get_output "$ENVIRONMENT" backend/distribution-id)"
+FRONTEND_DIST_ID="$(get_output "$ENVIRONMENT" frontend/distribution-id)"
+disable_distribution "$API_DIST_ID"
+disable_distribution "$FRONTEND_DIST_ID"
+delete_distribution "$API_DIST_ID"
+delete_distribution "$FRONTEND_DIST_ID"
+HEADERS_ID="$(get_output "$ENVIRONMENT" frontend/headers-policy-id)"
+if [[ -n "$HEADERS_ID" && "$HEADERS_ID" != "None" ]] \
+  && HEADERS_ETAG="$(aws cloudfront get-response-headers-policy --id "$HEADERS_ID" --query 'ETag' --output text 2>/dev/null)"; then
+  log_info "Deleting the frontend's security headers policy ${HEADERS_ID}..."
+  aws cloudfront delete-response-headers-policy --id "$HEADERS_ID" --if-match "$HEADERS_ETAG" \
+    || log_warn "Could not delete it: a distribution may still use it. It's free; the rest goes on."
 fi
 echo
 
@@ -123,8 +131,9 @@ log_info "--- Frontend S3 bucket ---"
 empty_and_delete_bucket "$(get_output "$ENVIRONMENT" frontend/bucket-name)" "Frontend"
 echo
 
-log_info "--- Frontend ACM certificate (us-east-1) ---"
-delete_cert_if_exists "$(get_output "$ENVIRONMENT" dns-tls/frontend-cert-arn)" "us-east-1" "Frontend"
+log_info "--- CloudFront's ACM certificates (us-east-1) ---"
+delete_cert_if_exists "$(get_output "$ENVIRONMENT" dns-tls/frontend-cert-arn)" "$CLOUDFRONT_CERT_REGION" "Frontend"
+delete_cert_if_exists "$(get_output "$ENVIRONMENT" dns-tls/backend-cloudfront-cert-arn)" "$CLOUDFRONT_CERT_REGION" "API (CloudFront)"
 echo
 
 log_info "--- ALB and target group ---"

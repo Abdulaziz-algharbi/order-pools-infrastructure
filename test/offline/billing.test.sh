@@ -8,7 +8,7 @@ ANSWERS=owner@example.com run $SCRIPT dev
 succeeds "the first run"
 all_answered "the first run"
 matches_snapshot billing-fresh
-contains "keeps the address out of git" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "BILLING_ALERT_EMAIL=owner@example.com"
+contains "keeps the address out of git" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "ALERT_EMAIL=owner@example.com"
 contains "next to the account pin" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "AWS_ACCOUNT_ID_PINNED=111122223333"
 
 : > "${FAKE_DIR}/calls.log"
@@ -22,17 +22,17 @@ equals "and creates no second budget" "$(calls | grep -cE 'create-(budget|anomal
 new_world fresh
 ANSWERS='not an address' run $SCRIPT dev
 fails "something that isn't an address is refused"
-lacks "and not saved" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "BILLING_ALERT_EMAIL"
+lacks "and not saved" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "ALERT_EMAIL"
 equals "and nothing is created" "$(calls | grep -c 'budgets\|ce ')" "0"
 
 new_world fresh
 printf 'AWS_ACCOUNT_ID_PINNED=111122223333' > "${FAKE_ROOT}/config/dev.local.env"
 ANSWERS=owner@example.com run $SCRIPT dev
 succeeds "a pin file without a last line break"
-contains "keeps its pin" "$(cat "${FAKE_ROOT}/config/dev.local.env")" $'111122223333\nBILLING_ALERT_EMAIL='
+contains "keeps its pin" "$(cat "${FAKE_ROOT}/config/dev.local.env")" $'111122223333\nALERT_EMAIL='
 
 new_world fresh
-printf 'AWS_ACCOUNT_ID_PINNED=111122223333\nBILLING_ALERT_EMAIL=oops\n' > "${FAKE_ROOT}/config/dev.local.env"
+printf 'AWS_ACCOUNT_ID_PINNED=111122223333\nALERT_EMAIL=oops\n' > "${FAKE_ROOT}/config/dev.local.env"
 run $SCRIPT dev
 fails "a saved address that's wrong is refused too"
 

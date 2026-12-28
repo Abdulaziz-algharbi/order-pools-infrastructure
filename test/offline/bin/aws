@@ -50,7 +50,7 @@ for arg in "$@"; do
   fi
 done
 printf '%s\n' "$line" \
-  | sed -e "s|${FAKE_ROOT}|<repo>|g" -e "s|${FAKE_ROOT%/repo}|<world>|g" -E -e 's/("CallerReference": "[a-z-]+)[0-9]+"/\1<time>"/' \
+  | sed -e "s|${FAKE_ROOT}|<repo>|g" -e "s|${FAKE_ROOT%/repo}|<world>|g" -E -e 's/("CallerReference": "[a-z.-]+)[0-9]+"/\1<time>"/' \
   >> "${FAKE_DIR}/calls.log"
 
 if [[ -f "${FAKE_DIR}/override.sh" ]]; then
@@ -142,6 +142,7 @@ case "$CALL" in
       length*) count ;;
       *) found sg-0fake ;;
     esac ;;
+  "ec2 describe-managed-prefix-lists") echo pl-cloudfront ;;
   "ec2 create-security-group") echo "sg-$(opt --group-name)" ;;
 
   # --- instance ---
@@ -156,16 +157,15 @@ case "$CALL" in
   "ec2 describe-volumes" | "ec2 describe-addresses" | "resourcegroupstaggingapi get-resources") echo "" ;;
 
   # --- load balancer ---
-  "elbv2 describe-target-groups") found arn:tg/fake ;;
-  "elbv2 create-target-group") echo arn:tg/fake ;;
+  "elbv2 describe-target-groups") found arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a ;;
+  "elbv2 create-target-group") echo arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a ;;
   "elbv2 describe-target-health") echo healthy ;;
   "elbv2 describe-load-balancers")
     case "$QUERY" in
       *DNSName) echo alb.fake.amazonaws.com ;;
-      *CanonicalHostedZoneId) echo ZALBFAKE ;;
-      *) found arn:alb/fake ;;
+      *) found arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b ;;
     esac ;;
-  "elbv2 create-load-balancer") echo arn:alb/fake ;;
+  "elbv2 create-load-balancer") echo arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b ;;
   "elbv2 describe-listeners") count ;;
 
   # --- images and logs ---
@@ -195,12 +195,8 @@ case "$CALL" in
   "acm list-certificates") found "arn:aws:acm:fake:certificate/fake" ;;
   "acm request-certificate") echo "arn:aws:acm:fake:certificate/fake" ;;
   "acm describe-certificate")
-    case "$QUERY" in
-      *.Name) echo _check.fake. ;;
-      *.Type) echo CNAME ;;
-      *.Value) echo _answer.fake. ;;
-      *) exists ;;
-    esac ;;
+    if [[ "$QUERY" == *ResourceRecord ]]; then echo '{"Name":"_check.fake.","Type":"CNAME","Value":"_answer.fake."}'
+    else exists; fi ;;
 
   # --- frontend ---
   "s3api head-bucket")
@@ -208,12 +204,16 @@ case "$CALL" in
       || { echo "An error occurred (404) when calling the HeadBucket operation: Not Found" >&2; exit 254; } ;;
   "cloudfront list-origin-access-controls") found EOACFAKE ;;
   "cloudfront create-origin-access-control") echo EOACFAKE ;;
-  "cloudfront list-distributions") found EDISTFAKE ;;
-  "cloudfront create-distribution") echo EDISTFAKE ;;
-  "cloudfront get-distribution-config") echo '{"ETag":"E1","DistributionConfig":{"Enabled":true}}' ;;
+  "cloudfront list-distributions") if [[ "$QUERY" == *"'dev-api."* ]]; then found EAPIFAKE; else found EDISTFAKE; fi ;;
+  "cloudfront create-distribution") if [[ "$*" == *'"alb"'* ]]; then echo EAPIFAKE; else echo EDISTFAKE; fi ;;
+  "cloudfront list-response-headers-policies") found HFAKE ;;
+  "cloudfront create-response-headers-policy") echo HFAKE ;;
+  "cloudfront get-response-headers-policy") echo E3 ;;
+  "cloudfront get-distribution-config")
+    cat "${FAKE_DIR}/distribution.json" 2>/dev/null || echo '{"ETag":"E1","DistributionConfig":{"CallerReference":"first","Enabled":true}}' ;;
   "cloudfront get-distribution")
     case "$QUERY" in
-      *DomainName) echo dfake.cloudfront.net ;;
+      *DomainName) if [[ "$*" == *EAPIFAKE* ]]; then echo dapi.cloudfront.net; else echo dfake.cloudfront.net; fi ;;
       ETag) echo E2 ;;
       *) exists ;;
     esac ;;
@@ -232,6 +232,13 @@ case "$CALL" in
   "ce create-anomaly-monitor") echo "arn:aws:ce::111122223333:anomalymonitor/fake" ;;
   "ce get-anomaly-subscriptions") found "arn:aws:ce::111122223333:anomalysubscription/fake" ;;
 
+  # --- alarms ---
+  "sns create-topic") echo "arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms" ;;
+  "sns list-subscriptions-by-topic") found "arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms:1" ;;
+  "cloudwatch describe-alarms") if [[ "$FAKE_MODE" != "existing" ]]; then echo ""
+    elif [[ "$QUERY" == *StateValue* ]]; then printf 'order-pool-dev-app-down\tOK\norder-pool-dev-many-errors\tALARM\n'
+    else printf 'order-pool-dev-app-down\torder-pool-dev-many-errors\n'; fi ;;
+
   # --- changes whose answer no script reads ---
   *" wait" \
   | "ec2 modify-"* | "ec2 attach-"* | "ec2 detach-"* | "ec2 create-route" | "ec2 associate-route-table" \
@@ -243,7 +250,9 @@ case "$CALL" in
   | "iam put-"* | "iam attach-"* | "iam detach-"* | "iam add-"* | "iam remove-"* | "iam update-"* | "iam delete-"* \
   | "budgets create-"* | "budgets update-budget" | "budgets delete-notification" \
   | "ce create-anomaly-subscription" | "ce update-anomaly-subscription" \
+  | "sns subscribe" | "logs put-metric-filter" | "cloudwatch put-metric-alarm" | "cloudwatch delete-alarms" \
   | "acm delete-certificate" | "s3 "* | "s3api create-bucket" | "s3api put-"* | "s3api delete-bucket" \
+  | "cloudfront update-response-headers-policy" | "cloudfront delete-response-headers-policy" \
   | "cloudfront update-distribution" | "cloudfront delete-distribution" \
   | "sesv2 create-email-identity" | "sesv2 put-email-identity-mail-from-attributes") ;;
 

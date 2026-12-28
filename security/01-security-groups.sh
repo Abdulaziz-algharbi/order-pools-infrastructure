@@ -27,21 +27,33 @@ find_or_create_sg() {
 }
 
 # =====================================================================
-# ALB security group — the ONE thing in this whole stack meant to accept
-# traffic from arbitrary internet clients. Only 80 (redirected to 443 by
-# the listener itself — backend/03-alb.sh, Phase 3) and 443 are open.
+# ALB security group — lets in CloudFront and nobody else, so every
+# request passes the API's front door (backend/08-cloudfront.sh). AWS keeps
+# the list of CloudFront's addresses up to date; it counts as 55 of the 60
+# rules a group may have, so there's room for it once: 443 only.
 # =====================================================================
-ALB_SG_ID="$(find_or_create_sg "${PROJECT}-${ENVIRONMENT}-alb-sg" "ALB - public HTTPS/HTTP")"
+ALB_SG_ID="$(find_or_create_sg "${PROJECT}-${ENVIRONMENT}-alb-sg" "ALB - HTTPS from CloudFront only")"
 
+CLOUDFRONT_LIST_ID="$(aws ec2 describe-managed-prefix-lists \
+  --filters "Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing" \
+  --query 'PrefixLists[0].PrefixListId' --output text)"
+[[ -n "$CLOUDFRONT_LIST_ID" && "$CLOUDFRONT_LIST_ID" != "None" ]] || die "CloudFront's address list wasn't found in ${AWS_REGION}."
+ALREADY_OPEN="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" \
+  --query "length(SecurityGroups[0].IpPermissions[?ToPort==\`443\`].PrefixListIds[] | [?PrefixListId=='${CLOUDFRONT_LIST_ID}'])" --output text)"
+if [[ "$ALREADY_OPEN" == "0" ]]; then
+  log_info "Opening 443/tcp on the ALB security group to CloudFront..."
+  aws ec2 authorize-security-group-ingress --group-id "$ALB_SG_ID" \
+    --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,PrefixListIds=[{PrefixListId=${CLOUDFRONT_LIST_ID}}]" >/dev/null
+else
+  log_info "443/tcp already open to CloudFront — skipping."
+fi
+# An environment built before CloudFront was in front let everyone in.
 for port in 80 443; do
-  ALREADY_OPEN="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" \
-    --query "length(SecurityGroups[0].IpPermissions[?ToPort==\`${port}\`])" --output text)"
-  if [[ "$ALREADY_OPEN" == "0" ]]; then
-    log_info "Opening ${port}/tcp on the ALB security group to 0.0.0.0/0..."
-    aws ec2 authorize-security-group-ingress \
-      --group-id "$ALB_SG_ID" --protocol tcp --port "$port" --cidr 0.0.0.0/0 >/dev/null
-  else
-    log_info "${port}/tcp already open on ALB security group — skipping."
+  OPEN_TO_ALL="$(aws ec2 describe-security-groups --group-ids "$ALB_SG_ID" \
+    --query "length(SecurityGroups[0].IpPermissions[?ToPort==\`${port}\`].IpRanges[] | [?CidrIp=='0.0.0.0/0'])" --output text)"
+  if [[ "$OPEN_TO_ALL" != "0" ]]; then
+    log_info "Closing ${port}/tcp to the rest of the internet..."
+    aws ec2 revoke-security-group-ingress --group-id "$ALB_SG_ID" --protocol tcp --port "$port" --cidr 0.0.0.0/0 >/dev/null
   fi
 done
 # ALB egress is left at its AWS default (all traffic allowed outbound).

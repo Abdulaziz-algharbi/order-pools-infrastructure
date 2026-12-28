@@ -27,7 +27,7 @@ contains "it says so when a repo's deploys are paused" "$OUTPUT" "DEPLOY_PAUSED=
 
 new_world fresh
 cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
-ANSWERS=yes run ./deploy.sh dev
+ANSWERS=$'owner@example.com\nyes' run ./deploy.sh dev
 succeeds "deploy.sh with a secrets file"
 contains "goes on to deploy the apps" "$(calls)" "gh workflow run deploy.yml --repo Abdulaziz-algharbi/order-pools-app"
 
@@ -72,6 +72,15 @@ for mode in fresh existing; do
   succeeds "status.sh (${mode})"
   all_answered "status.sh (${mode})"
   equals "status.sh (${mode}) only reads" "$(calls | grep -E '^aws[^ ]* [a-z0-9]+ (create|put|delete|update|modify|run|terminate)' || true)" ""
+  [[ "$mode" == "fresh" ]] || contains "shows how the alarms are" "$OUTPUT" $'order-pool-dev-many-errors\tALARM'
 done
+
+new_world existing
+use_state
+echo 'override() { [[ "$CALL" == "cloudwatch describe-alarms" ]] && exit 254; return 1; }' > "${FAKE_DIR}/override.sh"
+run ./status.sh dev
+succeeds "status.sh when the alarms can't be read"
+contains "says so" "$OUTPUT" "could not be read"
+contains "and goes on" "$OUTPUT" "Frontend"
 
 finish

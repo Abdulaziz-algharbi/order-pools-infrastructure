@@ -21,11 +21,8 @@ if [[ -n "$ALB_ARN" && "$ALB_ARN" != "None" ]]; then
   log_info "Found existing ALB: ${ALB_ARN} — reusing it."
 else
   log_info "Creating internet-facing ALB ${ALB_NAME} across both public subnets..."
-  # `--scheme internet-facing` is what makes this ALB reachable from the
-  # public internet at all (the counterpart, `internal`, would only be
-  # reachable from inside the VPC) — this is the one deliberately public
-  # entry point into the whole system, matching the architecture diagram
-  # (Route 53 -> ALB -> private... here, SG-locked-but-public-subnet EC2).
+  # internet-facing because CloudFront reaches it over the internet; the
+  # security group lets nobody else in.
   ALB_ARN="$(aws elbv2 create-load-balancer \
     --name "$ALB_NAME" \
     --type application \
@@ -40,12 +37,6 @@ else
 fi
 
 ALB_DNS_NAME="$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" --query 'LoadBalancers[0].DNSName' --output text)"
-# Every ALB in a given region shares the SAME fixed CanonicalHostedZoneId
-# (it identifies "this is an ALB in eu-north-1", not this specific ALB) —
-# Route 53's alias record (dns-tls/02-route53-backend-record.sh) needs
-# both this value and the DNS name above to point at the ALB without a
-# CNAME (aliases work at the zone apex too, which plain CNAMEs cannot).
-ALB_HOSTED_ZONE_ID="$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" --query 'LoadBalancers[0].CanonicalHostedZoneId' --output text)"
 
 HTTPS_LISTENER_EXISTS="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
   --query "length(Listeners[?Port==\`443\`])" --output text)"
@@ -64,22 +55,11 @@ else
   log_info "HTTPS:443 listener already exists — skipping."
 fi
 
-HTTP_LISTENER_EXISTS="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
-  --query "length(Listeners[?Port==\`80\`])" --output text)"
-if [[ "$HTTP_LISTENER_EXISTS" == "0" ]]; then
-  log_info "Creating HTTP:80 listener (redirects to HTTPS)..."
-  aws elbv2 create-listener \
-    --load-balancer-arn "$ALB_ARN" \
-    --protocol HTTP --port 80 \
-    --default-actions 'Type=redirect,RedirectConfig={Protocol=HTTPS,Port=443,StatusCode=HTTP_301}' >/dev/null
-else
-  log_info "HTTP:80 listener already exists — skipping."
-fi
+# No listener on 80: CloudFront sends http:// visitors to https://.
 
 put_output "$ENVIRONMENT" "backend/alb-arn" "$ALB_ARN"
 put_output "$ENVIRONMENT" "backend/alb-dns-name" "$ALB_DNS_NAME"
-put_output "$ENVIRONMENT" "backend/alb-hosted-zone-id" "$ALB_HOSTED_ZONE_ID"
 
 log_info "ALB ready: ${ALB_DNS_NAME}"
 log_info "Verify manually:  aws elbv2 describe-listeners --load-balancer-arn ${ALB_ARN}"
-log_info "Next: dns-tls/02-route53-backend-record.sh points ${BACKEND_DOMAIN} at this ALB."
+log_info "Next: backend/08-cloudfront.sh, the only way in to this ALB."

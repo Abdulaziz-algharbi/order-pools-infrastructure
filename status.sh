@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=lib/init.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/init.sh"
+# shellcheck source=lib/alerts.sh
+source "${INFRA_ROOT}/lib/alerts.sh"
 
 # Read-only — this script never creates, modifies, or deletes anything.
 # Every value shown is a live lookup against AWS, not just whatever
@@ -65,6 +67,18 @@ else
   row "ALB" "<none>"
 fi
 
+distribution_row() {
+  local label="$1" id="$2" state
+  if [[ -n "$id" && "$id" != "None" ]] \
+    && state="$(aws cloudfront get-distribution --id "$id" --query 'Distribution.[Status,DistributionConfig.Enabled]' --output text 2>/dev/null)"; then
+    row "$label" "${id} (${state/$'\t'/, enabled=})"
+  else
+    row "$label" "<none>"
+  fi
+}
+
+distribution_row "CloudFront distribution (API)" "$(get_output "$ENVIRONMENT" backend/distribution-id)"
+
 BACKEND_CERT_ARN="$(get_output "$ENVIRONMENT" dns-tls/backend-cert-arn)"
 if [[ -n "$BACKEND_CERT_ARN" && "$BACKEND_CERT_ARN" != "None" ]]; then
   CERT_STATUS="$(aws acm describe-certificate --region "$AWS_REGION" --certificate-arn "$BACKEND_CERT_ARN" --query 'Certificate.Status' --output text 2>/dev/null || echo "not-found")"
@@ -92,6 +106,11 @@ fi
 LAST_RELEASE="$(get_output "$ENVIRONMENT" backend/last-release-id)"
 row "Last deployed release" "${LAST_RELEASE:-<none yet>}"
 
+ALARMS="$(aws cloudwatch describe-alarms --alarm-names "${ALARM_NAMES[@]}" \
+  --query 'MetricAlarms[].[AlarmName,StateValue]' --output text 2>/dev/null || echo "<could not be read>")"
+if [[ -z "$ALARMS" || "$ALARMS" == "None" ]]; then row "Alarms" "<none>"
+else while read -r alarm; do row "Alarm" "$alarm"; done <<<"$ALARMS"; fi
+
 section "Frontend"
 FRONTEND_BUCKET="$(get_output "$ENVIRONMENT" frontend/bucket-name)"
 if [[ -n "$FRONTEND_BUCKET" && "$FRONTEND_BUCKET" != "None" ]] && aws s3api head-bucket --bucket "$FRONTEND_BUCKET" 2>/dev/null; then
@@ -100,14 +119,7 @@ else
   row "S3 bucket" "<none>"
 fi
 
-DIST_ID="$(get_output "$ENVIRONMENT" frontend/distribution-id)"
-if [[ -n "$DIST_ID" && "$DIST_ID" != "None" ]] && aws cloudfront get-distribution --id "$DIST_ID" >/dev/null 2>&1; then
-  DIST_STATUS="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.Status' --output text)"
-  DIST_ENABLED="$(aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.DistributionConfig.Enabled' --output text)"
-  row "CloudFront distribution" "${DIST_ID} (${DIST_STATUS}, enabled=${DIST_ENABLED})"
-else
-  row "CloudFront distribution" "<none>"
-fi
+distribution_row "CloudFront distribution" "$(get_output "$ENVIRONMENT" frontend/distribution-id)"
 
 FRONTEND_CERT_ARN="$(get_output "$ENVIRONMENT" dns-tls/frontend-cert-arn)"
 if [[ -n "$FRONTEND_CERT_ARN" && "$FRONTEND_CERT_ARN" != "None" ]]; then

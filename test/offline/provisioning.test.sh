@@ -4,19 +4,20 @@
 source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 
 new_world fresh
-run ./deploy.sh dev
+ANSWERS=owner@example.com run ./deploy.sh dev
 succeeds "deploy.sh on an empty account"
 all_answered "deploy.sh, fresh"
 matches_snapshot deploy-fresh
 equals "the instance's ID is recorded for the other scripts" "$(get_param /order-pool/dev/state/backend/instance-id)" "i-0fake"
 
 new_world existing
-run ./deploy.sh dev
+ANSWERS=owner@example.com run ./deploy.sh dev
 succeeds "deploy.sh when everything is there already"
 all_answered "deploy.sh, existing"
 matches_snapshot deploy-existing
+# (create-topic answers with the topic that exists)
 equals "a second run creates nothing" \
-  "$(calls | grep -E '^aws[^ ]* [a-z0-9]+ (create|run|request|allocate)-' || true)" ""
+  "$(calls | grep -E '^aws[^ ]* [a-z0-9]+ (create|run|request|allocate)-' | grep -v 'sns create-topic' || true)" ""
 
 new_world existing
 use_state

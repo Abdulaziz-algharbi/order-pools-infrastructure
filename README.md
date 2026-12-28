@@ -21,11 +21,15 @@ orderPool/
        app.<domain>                  api.<domain>
               |                           |
               v                           v
-         CloudFront                      ALB
+         CloudFront                  CloudFront
               |                           |
               v                           v
-        Private S3 bucket             EC2 (public subnet,
-        Vite/React SPA                SG-locked, no SSH)
+        Private S3 bucket           ALB (lets only
+        Vite/React SPA              CloudFront in)
+                                          |
+                                          v
+                                    EC2 (public subnet,
+                                    SG-locked, no SSH)
                                           |
                                           v
                                   MongoDB Atlas
@@ -44,9 +48,11 @@ VPC -> Internet Gateway -> public subnets (2 AZs) -> route table
   -> IAM (EC2 instance role + profile)
   -> EC2 instance
   -> ECR image repository, CloudWatch log group
-  -> ACM cert (api.<domain>, regional)
-  -> target group -> ALB (HTTPS:443 + HTTP:80 redirect)
+  -> ACM certs (api.<domain>: one regional, one in us-east-1)
+  -> target group -> ALB (HTTPS:443)
+  -> CloudFront distribution for the API
   -> Route 53 record for api.<domain>
+  -> alarms
 
   -> frontend S3 bucket
   -> ACM cert (app.<domain>, MUST be us-east-1)
@@ -228,17 +234,17 @@ Never commit `config/<env>.secrets.env` — it's gitignored. Only `config/<env>.
 
 A single pre-existing Route 53 hosted zone covers the whole domain; this project only adds records within it, never creates the zone. Two ALIAS records per environment (not CNAMEs — aliases can coexist with other records at the same name and work at a zone apex, which CNAMEs can't):
 
-- `api.<domain>` (or `dev-api.<domain>`) → the ALB, via its `CanonicalHostedZoneId` (looked up per-region, not hardcoded).
-- `app.<domain>` (or `dev-app.<domain>`) → the CloudFront distribution, via the fixed constant `Z2FDTNDATAQYW2` — every CloudFront distribution on every AWS account shares this same hosted zone ID; it's a documented AWS platform constant, not a per-resource value to look up.
+- `api.<domain>` (or `dev-api.<domain>`) → the API's CloudFront distribution.
+- `app.<domain>` (or `dev-app.<domain>`) → the frontend's CloudFront distribution. Both use the fixed constant `Z2FDTNDATAQYW2` — every CloudFront distribution on every AWS account shares this same hosted zone ID; it's a documented AWS platform constant, not a per-resource value to look up.
 
 ## 12. TLS
 
-Two separate ACM certificates, in two different regions — this is the single easiest mistake to make in this whole stack:
+Three ACM certificates, in two different regions (`lib/acm.sh`) — this is the single easiest mistake to make in this whole stack:
 
-- **Backend cert**: same region as the ALB (`eu-north-1` in `config/dev.env`). Requested and DNS-validated by `dns-tls/01-acm-backend.sh`.
-- **Frontend cert**: **must** be `us-east-1`, regardless of what region everything else runs in — a hard CloudFront requirement. `dns-tls/03-acm-frontend.sh` passes `--region us-east-1` explicitly on every `aws acm` call rather than relying on any ambient default, specifically because getting this wrong doesn't error — it silently produces a valid certificate that CloudFront simply can't see or use.
+- **Backend certs** (`dns-tls/01-acm-backend.sh`): two for the same name, because a request is encrypted twice. The ALB's is in its own region (`eu-north-1` in `config/dev.env`); CloudFront's is in `us-east-1`.
+- **Frontend cert**: **must** be `us-east-1`, regardless of what region everything else runs in — a hard CloudFront requirement. Getting this wrong doesn't error: it produces a valid certificate that CloudFront can't see.
 
-Both use DNS validation (not email): ACM hands back a CNAME record, the script publishes it to Route 53 itself, and ACM polls for it — no human ever clicks a validation email link, which is what makes this fully scriptable.
+All use DNS validation (not email): ACM hands back a CNAME record, the script publishes it to Route 53 itself, and ACM polls for it — no human ever clicks a validation email link, which is what makes this fully scriptable.
 
 ## 13. SSM
 
@@ -308,6 +314,21 @@ Every teardown step tolerates the resource already being gone (a partial/interru
 
 Rough total for a `dev` environment left running continuously: **~$45-50/month**, dominated by the ALB (with its IPv4 addresses) and EC2, not by anything data-transfer-related. Running `./destroy.sh dev` between periods of active use (e.g. between demos) avoids paying for idle infrastructure — nothing here needs to stay up permanently just to preserve state, since all durable state is either in Atlas (external) or reproducible from `order-pools-app`/`order-pools-backend`'s own git history. Destroyed, dev costs only the Route 53 hosted zone (~$0.50/month): `destroy.sh` ends by listing anything still tagged with the environment (in its region and us-east-1), plus any unattached EBS volume or unassociated Elastic IP in the region, so a leftover shows up there rather than on the bill. While dev is destroyed, a push to `order-pools-backend` still runs its tests in CI, then skips the push and deploy with a warning.
 
+### Alarms
+
+`backend/07-alarms.sh` (run by `deploy.sh`) sends an email when an alarm goes off (`app-down` and `reconciler-silent` also when it's over):
+
+| Alarm | Goes off when |
+|---|---|
+| `app-down` | the load balancer has had no healthy backend for 3 minutes |
+| `needs-attention` | the backend logged a line with `needsAttention`: an event it gave up on, missing indexes, a crash |
+| `many-errors` | `ALARM_ERRORS` (`config/common.env`) or more errors were logged within 5 minutes |
+| `reconciler-silent` | no payment check has finished for 30 minutes |
+
+It uses the same address as the billing alerts, asked for once. **AWS first sends a "Subscription Confirmation" email: nothing else arrives until its link is clicked.** While an environment is being built, before the app's first deploy, `app-down` and `reconciler-silent` go off; they recover when the app is up. `destroy.sh` deletes the alarms and keeps the SNS topic (free), so the address stays confirmed. `./status.sh <env>` shows each alarm's state.
+
+The IAM user running it needs SNS and CloudWatch access besides the permissions above.
+
 ### Billing alerts
 
 ```bash
@@ -334,18 +355,17 @@ The IAM user running it needs `budgets:*` and `ce:*`, the account's root user mu
 - **Single EC2 instance, in-place restart deploys.** No blue/green, no canary, no ASG — a deliberate, discussed trade-off for this project's current dev/demo stage (see [Backend deployment](#8-backend-deployment)). A failed deploy is an outage of a minute or two, until the last healthy release is back; there is no redundancy to fail over to today.
 - **`destroy.sh`'s bucket-emptying policy is irreversible by design** — see [Destroying environments](#16-destroying-environments).
 
-### Planned: protection against abusive traffic and surprise bills (only the billing alerts are built)
+### Protection against abusive traffic and surprise bills
 
-Decided 2026-12-21 for the initial cloud version: enough to keep malicious traffic (e.g. scripts browsing `GET /pools`) from exhausting the system, without over-engineering. At this stage an unexpected AWS bill is a bigger risk than downtime.
+At this stage an unexpected AWS bill is a bigger risk than downtime, so: enough to keep a script from exhausting the system, without over-engineering.
 
-- **Billing alarm first: built**, see [Billing alerts](#billing-alerts).
-- **CloudFront in front of the API too** (today it fronts only the frontend; the API goes straight to the ALB). Shield Standard is automatic and free for every AWS account, and already covers the ALB; what CloudFront adds is absorbing network floods at the edge, before they reach the ALB and the one EC2 instance, and the option of caching anonymous reads later. When adding it:
-  - Restrict the ALB security group's inbound rule to CloudFront's managed prefix list (`com.amazonaws.global.cloudfront.origin-facing`). Otherwise anyone can skip CloudFront and hit the ALB directly.
-  - Change the backend's `app.set('trust proxy', 1)` to `2` (CloudFront + ALB). Otherwise every client looks like a CloudFront edge IP to Express, and the per-IP rate limits (backend `rate-limit.middleware.ts`) would lump everyone together.
-  - Default to the `CachingDisabled` cache policy and the `AllViewer` origin request policy for the API (auth is cookies + the `X-XSRF-TOKEN` header, and every query string matters). Cache nothing until a route is deliberately chosen.
-  - The API's certificate for CloudFront must be in `us-east-1` (same rule as the frontend's, see [TLS](#12-tls)), and `api.<domain>` moves from the ALB alias to the distribution.
+- **You hear about it**: [Billing alerts](#billing-alerts) and [Alarms](#alarms).
+- **CloudFront in front of the API** (`backend/08-cloudfront.sh`). AWS absorbs network floods at its edge (Shield Standard, free), before they reach the one instance.
+  - The ALB lets in only CloudFront's addresses, so it can't be called directly. AWS publishes one address list for all of CloudFront, so someone else's distribution isn't kept out; a secret header between CloudFront and the ALB would do that, if it's ever needed.
+  - Nothing is cached, errors included: every answer depends on who asks. Cache nothing until a route is deliberately chosen.
+  - The app is told how many proxies are in front of it (`TRUSTED_PROXIES` in `backend/deploy-remote.sh.tmpl`: CloudFront + ALB). **Adding or removing one means changing that number**, or the per-IP rate limits count the wrong address.
+- **Security headers on the frontend** (`frontend/02-cloudfront.sh`): the browser runs only our own scripts and talks only to our API and Cloudinary. If the app starts using another site, add it to the policy there and re-run the script *before* deploying the app.
 - **WAF skipped for now** (it has a monthly cost per web ACL and rule). Until then, rate limiting lives in the backend: per-IP/per-user limits on auth, upload signatures and the webhook, and a per-account lockout after failed logins.
-- **Capped page size and indexes on the browse endpoint** are a backend task (see its refactor plan): today `GET /pools` returns every matching pool when `page`/`limit` are omitted, which is what the frontend does.
 
 ## 19. Email (AWS SES)
 

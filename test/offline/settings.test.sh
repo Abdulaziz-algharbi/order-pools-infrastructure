@@ -106,10 +106,11 @@ succeeds "the template itself has the right shape"
 BACKEND_EXAMPLE="${REPO}/../order-pools-backend/.env.example"
 if [[ -f "$BACKEND_EXAMPLE" ]]; then
   settings() { sed -nE 's/^(# )?([A-Z][A-Z0-9_]+)=.*/\2/p' "$1" | sort -u; }
-  # Not for a deployed dev: other modes' databases; the image sets LOG_TO_FILES.
+  # Not for a deployed dev: other modes' databases; the image sets LOG_TO_FILES,
+  # and deploy-remote.sh.tmpl TRUSTED_PROXIES.
   equals "the template lists every setting in the backend's .env.example" \
     "$(comm -13 <(settings "${REPO}/config/dev.secrets.env.example") \
-      <(settings "$BACKEND_EXAMPLE" | grep -vxE 'DEV_MONGO_URI|PROD_MONGO_URI|LOG_TO_FILES'))" ""
+      <(settings "$BACKEND_EXAMPLE" | grep -vxE 'DEV_MONGO_URI|PROD_MONGO_URI|LOG_TO_FILES|TRUSTED_PROXIES'))" ""
 else
   echo "  skip  comparing with the backend's .env.example (not checked out here)"
 fi

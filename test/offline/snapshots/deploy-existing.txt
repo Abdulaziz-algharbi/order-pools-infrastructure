@@ -27,8 +27,12 @@ aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-ro
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ec2 describe-security-groups --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-alb-sg --query 'SecurityGroups[0].GroupId' --output text
-aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`80`])' --output text
-aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`443`])' --output text
+aws[eu-north-1] ec2 describe-managed-prefix-lists --filters Name=prefix-list-name,Values=com.amazonaws.global.cloudfront.origin-facing --query 'PrefixLists[0].PrefixListId' --output text
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`443`].PrefixListIds[] | [?PrefixListId=='pl-cloudfront'])' --output text
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`80`].IpRanges[] | [?CidrIp=='0.0.0.0/0'])' --output text
+aws[eu-north-1] ec2 revoke-security-group-ingress --group-id sg-0fake --protocol tcp --port 80 --cidr 0.0.0.0/0
+aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`443`].IpRanges[] | [?CidrIp=='0.0.0.0/0'])' --output text
+aws[eu-north-1] ec2 revoke-security-group-ingress --group-id sg-0fake --protocol tcp --port 443 --cidr 0.0.0.0/0
 aws[eu-north-1] ec2 describe-security-groups --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-backend-sg --query 'SecurityGroups[0].GroupId' --output text
 aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissions[?ToPort==`8000`])' --output text
 aws[eu-north-1] ec2 describe-security-groups --group-ids sg-0fake --query 'length(SecurityGroups[0].IpPermissionsEgress[?IpProtocol=='-1'])' --output text
@@ -71,34 +75,57 @@ aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --type String --value ZFAKE --overwrite --output json
-aws[eu-north-1] acm list-certificates --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-api.aziz-g.click'] | [0].CertificateArn' --output text
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/backend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
-aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Name' --output text
-aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Type' --output text
-aws[eu-north-1] acm describe-certificate --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Value' --output text
+aws[eu-north-1] acm list-certificates --region eu-north-1 --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-api.aziz-g.click'] | [0].CertificateArn' --output text
+aws[eu-north-1] acm describe-certificate --region eu-north-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output json
 aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_check.fake.", "Type": "CNAME", "TTL": 300, "ResourceRecords": [ { "Value": "_answer.fake." } ] } } ] }' --query ChangeInfo.Id --output text
 aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
-aws[eu-north-1] acm wait certificate-validated --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] acm wait certificate-validated --region eu-north-1 --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/backend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
+aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --type String --value ZFAKE --overwrite --output json
+aws[eu-north-1] acm list-certificates --region us-east-1 --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-api.aziz-g.click'] | [0].CertificateArn' --output text
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_check.fake.", "Type": "CNAME", "TTL": 300, "ResourceRecords": [ { "Value": "_answer.fake." } ] } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] acm wait certificate-validated --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/backend-cloudfront-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] elbv2 describe-target-groups --names order-pool-dev-backend-tg --query 'TargetGroups[0].TargetGroupArn' --output text
-aws[eu-north-1] elbv2 modify-target-group --target-group-arn arn:tg/fake --health-check-path /ready
-aws[eu-north-1] elbv2 register-targets --target-group-arn arn:tg/fake --targets Id=i-0fake
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/target-group-arn --type String --value arn:tg/fake --overwrite --output json
+aws[eu-north-1] elbv2 modify-target-group --target-group-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --health-check-path /ready
+aws[eu-north-1] elbv2 register-targets --target-group-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --targets Id=i-0fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/target-group-arn --type String --value arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] elbv2 describe-load-balancers --names order-pool-dev-backend-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text
-aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:alb/fake --query 'LoadBalancers[0].DNSName' --output text
-aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:alb/fake --query 'LoadBalancers[0].CanonicalHostedZoneId' --output text
-aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:alb/fake --query 'length(Listeners[?Port==`443`])' --output text
-aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:alb/fake --query 'length(Listeners[?Port==`80`])' --output text
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-arn --type String --value arn:alb/fake --overwrite --output json
+aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --query 'LoadBalancers[0].DNSName' --output text
+aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --query 'length(Listeners[?Port==`443`])' --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-arn --type String --value arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-dns-name --type String --value alb.fake.amazonaws.com --overwrite --output json
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-hosted-zone-id --type String --value ZALBFAKE --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
-aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "dev-api.aziz-g.click", "Type": "A", "AliasTarget": { "HostedZoneId": "ZALBFAKE", "DNSName": "alb.fake.amazonaws.com", "EvaluateTargetHealth": true } } } ] }' --query ChangeInfo.Id --output text
+aws[eu-north-1] cloudfront list-distributions --query 'DistributionList.Items[?Aliases.Items && contains(Aliases.Items, 'dev-api.aziz-g.click')].Id | [0]' --output text
+aws[eu-north-1] cloudfront get-distribution-config --id EAPIFAKE --output json
+aws[eu-north-1] cloudfront update-distribution --id EAPIFAKE --if-match E1 --distribution-config '{ "CallerReference": "first", "Enabled": true, "Aliases": { "Quantity": 1, "Items": [ "dev-api.aziz-g.click" ] }, "Comment": "OrderPool dev API", "DefaultCacheBehavior": { "TargetOriginId": "alb", "ViewerProtocolPolicy": "redirect-to-https", "AllowedMethods": { "Quantity": 7, "Items": [ "GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE" ], "CachedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ] } }, "Compress": false, "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad", "OriginRequestPolicyId": "216adef6-5c7f-47e4-b989-5492eafa07d3" }, "Origins": { "Quantity": 1, "Items": [ { "Id": "alb", "DomainName": "alb.fake.amazonaws.com", "CustomOriginConfig": { "HTTPPort": 80, "HTTPSPort": 443, "OriginProtocolPolicy": "https-only", "OriginReadTimeout": 60, "OriginSslProtocols": { "Quantity": 1, "Items": [ "TLSv1.2" ] } } } ] }, "PriceClass": "PriceClass_100", "ViewerCertificate": { "ACMCertificateArn": "arn:aws:acm:fake:certificate/fake", "SSLSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021" } }'
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/distribution-id --type String --value EAPIFAKE --overwrite --output json
+aws[eu-north-1] cloudfront wait distribution-deployed --id EAPIFAKE
+aws[eu-north-1] cloudfront get-distribution --id EAPIFAKE --query Distribution.DomainName --output text
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/distribution-domain-name --type String --value dapi.cloudfront.net --overwrite --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "dev-api.aziz-g.click", "Type": "A", "AliasTarget": { "HostedZoneId": "Z2FDTNDATAQYW2", "DNSName": "dapi.cloudfront.net", "EvaluateTargetHealth": false } } } ] }' --query ChangeInfo.Id --output text
 aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
+aws[eu-north-1] sns create-topic --name order-pool-dev-alarms --tags Key=Project,Value=order-pool Key=ManagedBy,Value=bash --query TopicArn --output text
+aws[eu-north-1] sns list-subscriptions-by-topic --topic-arn arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --query 'Subscriptions[?Endpoint=='owner@example.com' && starts_with(SubscriptionArn, 'arn:')].SubscriptionArn | [0]' --output text
+aws[eu-north-1] logs put-metric-filter --log-group-name /order-pool/dev/backend --filter-name errors --filter-pattern '{ $.level = "error" }' --metric-transformations metricName=errors,metricNamespace=order-pool-dev-backend,metricValue=1
+aws[eu-north-1] logs put-metric-filter --log-group-name /order-pool/dev/backend --filter-name needs-attention --filter-pattern '{ $.meta.needsAttention IS TRUE }' --metric-transformations metricName=needs-attention,metricNamespace=order-pool-dev-backend,metricValue=1
+aws[eu-north-1] logs put-metric-filter --log-group-name /order-pool/dev/backend --filter-name reconciler-runs --filter-pattern '{ $.message = "Payment reconciler run finished" }' --metric-transformations metricName=reconciler-runs,metricNamespace=order-pool-dev-backend,metricValue=1
+aws[eu-north-1] cloudwatch put-metric-alarm --alarm-name order-pool-dev-app-down --alarm-description 'The load balancer has had no healthy backend for 3 minutes. ./status.sh dev shows more.' --alarm-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --ok-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --namespace AWS/ApplicationELB --metric-name HealthyHostCount --statistic Maximum --dimensions Name=LoadBalancer,Value=app/order-pool-dev-alb/2b Name=TargetGroup,Value=targetgroup/order-pool-dev-tg/1a --period 60 --evaluation-periods 3 --comparison-operator LessThanThreshold --threshold 1 --treat-missing-data breaching
+aws[eu-north-1] cloudwatch put-metric-alarm --alarm-name order-pool-dev-needs-attention --alarm-description 'The backend logged something only a person can fix. Read them: aws logs tail /order-pool/dev/backend --since 1h --filter-pattern '{ $.meta.needsAttention IS TRUE }'' --alarm-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --metrics '[{"Id":"found","ReturnData":false,"MetricStat":{"Metric":{"Namespace":"order-pool-dev-backend","MetricName":"needs-attention"},"Period":300,"Stat":"Sum"}},{"Id":"lines","ReturnData":true,"Expression":"FILL(found, 0)","Label":"needs-attention"}]' --evaluation-periods 1 --comparison-operator GreaterThanOrEqualToThreshold --threshold 1 --treat-missing-data notBreaching
+aws[eu-north-1] cloudwatch put-metric-alarm --alarm-name order-pool-dev-many-errors --alarm-description '10 or more errors in the backend's log within 5 minutes. Read them: aws logs tail /order-pool/dev/backend --since 1h --filter-pattern '{ $.level = "error" }'' --alarm-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --metrics '[{"Id":"found","ReturnData":false,"MetricStat":{"Metric":{"Namespace":"order-pool-dev-backend","MetricName":"errors"},"Period":300,"Stat":"Sum"}},{"Id":"lines","ReturnData":true,"Expression":"FILL(found, 0)","Label":"errors"}]' --evaluation-periods 1 --comparison-operator GreaterThanOrEqualToThreshold --threshold 10 --treat-missing-data notBreaching
+aws[eu-north-1] cloudwatch put-metric-alarm --alarm-name order-pool-dev-reconciler-silent --alarm-description 'No payment check has finished for 30 minutes: payments and refunds aren't being completed. Read them: aws logs tail /order-pool/dev/backend --since 1h' --alarm-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --ok-actions arn:aws:sns:eu-north-1:111122223333:order-pool-dev-alarms --metrics '[{"Id":"found","ReturnData":false,"MetricStat":{"Metric":{"Namespace":"order-pool-dev-backend","MetricName":"reconciler-runs"},"Period":900,"Stat":"Sum"}},{"Id":"lines","ReturnData":true,"Expression":"FILL(found, 0)","Label":"reconciler-runs"}]' --evaluation-periods 2 --comparison-operator LessThanThreshold --threshold 1 --treat-missing-data breaching
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] s3api head-bucket --bucket order-pool-dev-frontend
@@ -110,20 +137,25 @@ aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] route53 list-hosted-zones-by-name --dns-name aziz-g.click. --query 'HostedZones[?Name=='aziz-g.click.'].Id | [0]' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/hosted-zone-id --type String --value ZFAKE --overwrite --output json
 aws[eu-north-1] acm list-certificates --region us-east-1 --certificate-statuses ISSUED PENDING_VALIDATION --query 'CertificateSummaryList[?DomainName=='dev-app.aziz-g.click'] | [0].CertificateArn' --output text
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/frontend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
-aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Name' --output text
-aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Type' --output text
-aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Value' --output text
+aws[eu-north-1] acm describe-certificate --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake --query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output json
 aws[eu-north-1] route53 change-resource-record-sets --hosted-zone-id ZFAKE --change-batch '{ "Changes": [ { "Action": "UPSERT", "ResourceRecordSet": { "Name": "_check.fake.", "Type": "CNAME", "TTL": 300, "ResourceRecords": [ { "Value": "_answer.fake." } ] } } ] }' --query ChangeInfo.Id --output text
 aws[eu-north-1] route53 wait resource-record-sets-changed --id /change/CFAKE
 aws[eu-north-1] acm wait certificate-validated --region us-east-1 --certificate-arn arn:aws:acm:fake:certificate/fake
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/frontend-cert-arn --type String --value arn:aws:acm:fake:certificate/fake --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] cloudfront list-origin-access-controls --query 'OriginAccessControlList.Items[?Name=='order-pool-dev-frontend-oac'].Id | [0]' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/oac-id --type String --value EOACFAKE --overwrite --output json
+aws[eu-north-1] cloudfront list-response-headers-policies --type custom --query 'ResponseHeadersPolicyList.Items[?ResponseHeadersPolicy.ResponseHeadersPolicyConfig.Name=='order-pool-dev-frontend-headers'].ResponseHeadersPolicy.Id | [0]' --output text
+aws[eu-north-1] cloudfront get-response-headers-policy --id HFAKE --query ETag --output text
+aws[eu-north-1] cloudfront update-response-headers-policy --id HFAKE --if-match E3 --response-headers-policy-config '{ "Name": "order-pool-dev-frontend-headers", "Comment": "OrderPool frontend security headers", "SecurityHeadersConfig": { "ContentSecurityPolicy": { "Override": true, "ContentSecurityPolicy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://res.cloudinary.com; font-src 'self' data:; connect-src 'self' https://dev-api.aziz-g.click https://api.cloudinary.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" }, "StrictTransportSecurity": { "Override": true, "AccessControlMaxAgeSec": 31536000, "IncludeSubdomains": false, "Preload": false }, "ContentTypeOptions": { "Override": true }, "FrameOptions": { "Override": true, "FrameOption": "DENY" }, "ReferrerPolicy": { "Override": true, "ReferrerPolicy": "strict-origin-when-cross-origin" } } }'
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/headers-policy-id --type String --value HFAKE --overwrite --output json
 aws[eu-north-1] cloudfront list-distributions --query 'DistributionList.Items[?Aliases.Items && contains(Aliases.Items, 'dev-app.aziz-g.click')].Id | [0]' --output text
-aws[eu-north-1] cloudfront get-distribution --id EDISTFAKE --query Distribution.DomainName --output text
+aws[eu-north-1] cloudfront get-distribution-config --id EDISTFAKE --output json
+aws[eu-north-1] cloudfront update-distribution --id EDISTFAKE --if-match E1 --distribution-config '{ "CallerReference": "first", "Enabled": true, "Aliases": { "Quantity": 1, "Items": [ "dev-app.aziz-g.click" ] }, "Comment": "OrderPool dev frontend", "CustomErrorResponses": { "Quantity": 2, "Items": [ { "ErrorCode": 403, "ResponseCode": "200", "ResponsePagePath": "/index.html", "ErrorCachingMinTTL": 10 }, { "ErrorCode": 404, "ResponseCode": "200", "ResponsePagePath": "/index.html", "ErrorCachingMinTTL": 10 } ] }, "DefaultCacheBehavior": { "TargetOriginId": "order-pool-dev-s3-origin", "ViewerProtocolPolicy": "redirect-to-https", "AllowedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ], "CachedMethods": { "Quantity": 2, "Items": [ "GET", "HEAD" ] } }, "Compress": true, "CachePolicyId": "658327ea-f89d-4fab-a63d-7e88639e58f6", "ResponseHeadersPolicyId": "HFAKE" }, "DefaultRootObject": "index.html", "Origins": { "Quantity": 1, "Items": [ { "Id": "order-pool-dev-s3-origin", "DomainName": "order-pool-dev-frontend.s3.eu-north-1.amazonaws.com", "OriginAccessControlId": "EOACFAKE", "S3OriginConfig": { "OriginAccessIdentity": "" } } ] }, "PriceClass": "PriceClass_100", "ViewerCertificate": { "ACMCertificateArn": "arn:aws:acm:fake:certificate/fake", "SSLSupportMethod": "sni-only", "MinimumProtocolVersion": "TLSv1.2_2021" } }'
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/distribution-id --type String --value EDISTFAKE --overwrite --output json
+aws[eu-north-1] cloudfront wait distribution-deployed --id EDISTFAKE
+aws[eu-north-1] cloudfront get-distribution --id EDISTFAKE --query Distribution.DomainName --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/distribution-domain-name --type String --value dfake.cloudfront.net --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json

@@ -149,6 +149,11 @@ echo "--- Writing ${COMPOSE_FILE} ---"
 #   ports            the ALB's target group sends traffic to the host's
 #                    BACKEND_PORT; the app inside always listens on 8000
 #                    (PORT below overrides any PORT from SSM).
+#   TRUSTED_PROXIES  CloudFront and the ALB, each adding an address to
+#                    X-Forwarded-For. The app counts back this many to
+#                    find the visitor's (it limits requests per address).
+#                    Here and not in SSM: it must match what this repo
+#                    puts in front.
 #   env_file raw     values taken literally — Compose's default format
 #                    would expand `$` in a secret as a variable.
 #   restart          the Docker daemon restarts the container if it
@@ -177,6 +182,7 @@ services:
         format: raw
     environment:
       PORT: "8000"
+      TRUSTED_PROXIES: "2"
     restart: unless-stopped
     stop_grace_period: 10s
     logging:

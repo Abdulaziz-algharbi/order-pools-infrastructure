@@ -53,14 +53,14 @@ use_state() {
     network/igw-id=igw-0fake network/public-route-table-id=rtb-0fake \
     security/alb-sg-id=sg-alb security/backend-sg-id=sg-backend \
     iam/ec2-instance-profile-name=order-pool-dev-ec2-profile \
-    backend/instance-id=i-0fake backend/target-group-arn=arn:tg/fake backend/alb-arn=arn:alb/fake \
-    backend/alb-dns-name=alb.fake.amazonaws.com backend/alb-hosted-zone-id=ZALBFAKE \
+    backend/instance-id=i-0fake backend/target-group-arn=arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a backend/alb-arn=arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b \
+    backend/alb-dns-name=alb.fake.amazonaws.com backend/distribution-id=EAPIFAKE backend/distribution-domain-name=dapi.cloudfront.net \
     backend/ecr-repository-name=order-pool-dev-backend \
     backend/ecr-repository-uri=111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend \
     backend/log-group-name=/order-pool/dev/backend \
-    dns-tls/hosted-zone-id=ZFAKE dns-tls/backend-cert-arn=arn:cert/backend dns-tls/frontend-cert-arn=arn:cert/frontend \
+    dns-tls/hosted-zone-id=ZFAKE dns-tls/backend-cert-arn=arn:cert/backend dns-tls/backend-cloudfront-cert-arn=arn:cert/api-cdn dns-tls/frontend-cert-arn=arn:cert/frontend \
     frontend/bucket-name=order-pool-dev-frontend frontend/distribution-id=EDISTFAKE \
-    frontend/distribution-domain-name=dfake.cloudfront.net; do
+    frontend/distribution-domain-name=dfake.cloudfront.net frontend/headers-policy-id=HFAKE; do
     set_param "/order-pool/dev/state/${pair%%=*}" "${pair#*=}"
   done
 }
