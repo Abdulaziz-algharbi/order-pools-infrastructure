@@ -71,7 +71,7 @@ contains "deletes the unused role" "$(calls)" "iam delete-role --role-name order
 contains "and the policy that reached the secrets" "$(calls)" "iam delete-role-policy --role-name order-pool-dev-backend-deploy --policy-name order-pool-dev-backend-secrets-scope"
 
 new_world fresh
-cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+fill_in_secrets
 run email/01-ses.sh dev
 succeeds "SES setup"
 all_answered "SES setup"

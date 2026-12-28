@@ -1,6 +1,6 @@
 # Reusable workflow: the actual SSM deployment mechanics, called from
 # order-pools-backend's own workflow via
-#   uses: Abdulaziz-algharbi/order-pools-infrastructure/.github/workflows/deploy-backend.yml@deploy-v1
+#   uses: Abdulaziz-algharbi/order-pools-infrastructure/.github/workflows/deploy-backend.yml@deploy-v2
 #
 # The caller names a tag, so a push here never changes how the backend is
 # deployed. After a change to what a deploy runs: tag it here (deploy-v2,

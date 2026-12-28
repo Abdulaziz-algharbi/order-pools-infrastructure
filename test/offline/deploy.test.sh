@@ -99,7 +99,8 @@ O
   equals "and records nothing" "$(get_param /order-pool/dev/state/backend/last-release-id)" ""
 }
 told "deployed abc123" "IS running and healthy"
-told "kept" "that one still runs"
+told "kept" "Check that it still answers: curl -sf https://dev-api.aziz-g.click/ready"
+told "none" "NO BACKEND running"
 told "went-back old1" "went back to old1"
 told "down" "BACKEND IS DOWN"
 told "busy" "still running on the instance"
@@ -117,7 +118,7 @@ deployable_world
 echo 'override() { [[ "$CALL" == "ssm send-command" ]] && exit 254; return 1; }' > "${FAKE_DIR}/override.sh"
 run backend/deploy-image.sh dev abc123
 fails "a command AWS refuses"
-contains "stops at once" "$OUTPUT" "that one still runs"
+contains "stops at once" "$OUTPUT" "Nothing reached the instance"
 lacks "without asking how it went" "$(calls)" "get-command-invocation"
 
 deployable_world
@@ -268,8 +269,9 @@ on_instance ccc
 contains "the name comes from what is restored" "$OUTPUT" "RESULT: went-back bbb"
 mv "${HISTORY}.kept" "$HISTORY"
 
-cat > "${FAKE_DIR}/tools.sh" <<'T'
-tool() { [[ "$*" != *seed-admins* ]]; }
+# `docker compose ps` answers with the image that's running.
+cat > "${FAKE_DIR}/tools.sh" <<T
+tool() { if [[ "\$*" == *" ps --format"* ]]; then echo "${URI}:bbb"; fi; [[ "\$*" != *seed-admins* ]]; }
 T
 : > "${FAKE_DIR}/calls.log"
 BEFORE="$(cat "$COMPOSE" "$ENV_FILE")"
@@ -281,7 +283,7 @@ contains "and says that" "$OUTPUT" "RESULT: kept"
 equals "its files too" "$(cat "$COMPOSE" "$ENV_FILE")" "$BEFORE"
 equals "and leaves no copy of the settings behind" "$([[ -e "${ENV_FILE}.new" ]] && echo left)" ""
 
-echo 'tool() { [[ "$*" != *build-indexes* ]]; }' > "${FAKE_DIR}/tools.sh"
+sed -i.bak 's/seed-admins/build-indexes/' "${FAKE_DIR}/tools.sh"
 : > "${FAKE_DIR}/calls.log"
 on_instance ddd
 fails "a release whose indexes can't be built"
@@ -294,5 +296,11 @@ echo 'tool() { [[ "$1" != "curl" ]]; }' > "${FAKE_DIR}/tools.sh"
 on_instance aaa
 fails "a first deploy that isn't healthy"
 equals "leaves the backend down" "$(tail -n 1 <<<"$OUTPUT")" "RESULT: down"
+
+deployable_world
+echo 'tool() { [[ "$*" != *build-indexes* ]]; }' > "${FAKE_DIR}/tools.sh"
+on_instance aaa
+fails "a first deploy whose indexes can't be built"
+contains "doesn't claim that something still runs" "$OUTPUT" "RESULT: none"
 
 finish

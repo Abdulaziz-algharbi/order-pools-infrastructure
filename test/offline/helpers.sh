@@ -67,6 +67,13 @@ use_state() {
 set_param() { printf '%s' "$2" > "${FAKE_DIR}/ssm/$(printf '%s' "$1" | tr '/' '|')"; }
 get_param() { cat "${FAKE_DIR}/ssm/$(printf '%s' "$1" | tr '/' '|')" 2>/dev/null; }
 
+# The secrets file as someone would fill in the template.
+JWT_LINES=$'JWT_TOKEN_SECRET=an-access-secret-of-32-characters\nJWT_REFRESH_TOKEN_SECRET=a-refresh-secret-of-32-characters\n'
+fill_in_secrets() {
+  { grep -vE '^JWT_(REFRESH_)?TOKEN_SECRET=' "${FAKE_ROOT}/config/dev.secrets.env.example"; printf '%s' "$JWT_LINES"; } \
+    > "${FAKE_ROOT}/config/dev.secrets.env"
+}
+
 # run SCRIPT [ARGS...] — runs a script of the world's repo. Afterwards
 # STATUS is its exit code and OUTPUT what it printed. ANSWERS is what gets
 # typed at its prompts.

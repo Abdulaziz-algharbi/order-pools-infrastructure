@@ -67,12 +67,29 @@ done
 [[ "$MODE" == "$EXPECTED_MODE" ]] \
   || die "APP_MODE must be exactly ${EXPECTED_MODE} for '${ENVIRONMENT}', without quotes or spaces (it is '${MODE:-not set}'). In ${SECRETS_FILE}, set APP_MODE=${EXPECTED_MODE} and call the database setting ${EXPECTED_MODE}_MONGO_URI (its value stays the same). Nothing was changed."
 
+# --- 3. Login secrets the backend will accept --------------------------
+# The backend refuses to start with weaker ones (its config.schema.ts):
+# better to hear it now than after building the environment.
+setting() {
+  local i
+  for i in "${!KEYS[@]}"; do
+    if [[ "${KEYS[$i]}" == "$1" ]]; then printf '%s' "${VALUES[$i]}"; fi
+  done
+}
+for key in JWT_TOKEN_SECRET JWT_REFRESH_TOKEN_SECRET; do
+  value="$(setting "$key")"
+  [[ ${#value} -ge 32 ]] \
+    || die "${key} in ${SECRETS_FILE} must be at least 32 characters. Make one with: openssl rand -hex 32. Nothing was changed."
+done
+[[ "$(setting JWT_TOKEN_SECRET)" != "$(setting JWT_REFRESH_TOKEN_SECRET)" ]] \
+  || die "JWT_TOKEN_SECRET and JWT_REFRESH_TOKEN_SECRET in ${SECRETS_FILE} must differ. Make a new one with: openssl rand -hex 32. Nothing was changed."
+
 if [[ "$CHECK_ONLY" == "--check" ]]; then
   log_info "${SECRETS_FILE} looks right (${#KEYS[@]} settings)."
   exit 0
 fi
 
-# --- 3. Send every value -----------------------------------------------
+# --- 4. Send every value -----------------------------------------------
 log_info "Pushing ${SECRETS_FILE} into SSM Parameter Store under ${PREFIX}..."
 for i in "${!KEYS[@]}"; do
   # --value=...: as a separate word, a value starting with "-" would be
@@ -86,7 +103,7 @@ for i in "${!KEYS[@]}"; do
 done
 log_info "Pushed ${#KEYS[@]} parameters."
 
-# --- 4. Remove what the file no longer sets ----------------------------
+# --- 5. Remove what the file no longer sets ----------------------------
 # A deploy hands the app everything under this path, so a setting taken
 # out of the file (or left blank) must go here too, or it would stay in
 # force with nothing on this machine saying so.

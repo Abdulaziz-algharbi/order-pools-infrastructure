@@ -4,4 +4,6 @@ aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/APP_MODE --type
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/PORT --type SecureString --value=8000 --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/STAGING_MONGO_URI --type SecureString '--value=mongodb+srv://u:p$w@host/db?appName=X&w=majority' --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_FROM --type SecureString '--value=Order Pool <no-reply@example.com>' --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_SECRET --type SecureString --value=an-access-secret-of-32-characters --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_SECRET --type SecureString --value=a-refresh-secret-of-32-characters --overwrite --output json
 aws[eu-north-1] ssm get-parameters-by-path --path /order-pool/dev/backend/ --output json

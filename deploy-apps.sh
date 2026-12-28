@@ -28,6 +28,7 @@ readonly APP_REPOS="order-pools-backend order-pools-app"
 require_cmd gh
 SECRETS_FILE="${INFRA_ROOT}/config/${ENVIRONMENT}.secrets.env"
 [[ -f "$SECRETS_FILE" ]] || die "Missing ${SECRETS_FILE} — the backend's config. Copy config/${ENVIRONMENT}.secrets.env.example to that path and fill it in first (see README §5)."
+"${INFRA_ROOT}/backend/env-to-ssm.sh" "$ENVIRONMENT" --check
 gh auth status >/dev/null 2>&1 || die "gh isn't logged in to GitHub — run 'gh auth login' (it needs the 'workflow' scope to dispatch a workflow)."
 
 # --- Atlas's Network Access list: the one step that stays manual -------

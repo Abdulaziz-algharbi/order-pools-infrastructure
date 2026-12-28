@@ -13,6 +13,7 @@ STAGING_MONGO_URI=mongodb+srv://u:p$w@host/db?appName=X&w=majority
 SMTP_FROM=Order Pool <no-reply@example.com>
 SMTP_REPLY_TO=
 S
+printf '%s' "$JWT_LINES" >> "${FAKE_ROOT}/config/dev.secrets.env"
 run backend/env-to-ssm.sh dev
 succeeds "env-to-ssm.sh"
 all_answered "env-to-ssm.sh"
@@ -27,7 +28,7 @@ lacks "no value is printed" "$OUTPUT" 'p$w'
 secrets() { printf '%s' "$1" > "${FAKE_ROOT}/config/dev.secrets.env"; }
 
 new_world fresh
-secrets $'APP_MODE=STAGING\r\nONE=abc=\r\nTWO=abc==\nTHREE= spaces around \nDASH=-abc\nLAST=no line break'
+secrets "$JWT_LINES"$'APP_MODE=STAGING\r\nONE=abc=\r\nTWO=abc==\nTHREE= spaces around \nDASH=-abc\nLAST=no line break'
 run backend/env-to-ssm.sh dev
 succeeds "values that are easy to damage"
 equals "one = at the end is kept" "$(get_param $P/ONE)" "abc="
@@ -42,11 +43,11 @@ set_param $P/KEPT old
 set_param $P/KEPT_LONGER old
 set_param $P/BLANKED old
 set_param /order-pool/dev/state/backend/instance-id i-0fake
-secrets $'APP_MODE=STAGING\nKEPT=new\nBLANKED=\n'
+secrets "$JWT_LINES"$'APP_MODE=STAGING\nKEPT=new\nBLANKED=\n'
 run backend/env-to-ssm.sh dev
 succeeds "settings taken out of the file"
 equals "leave AWS too, and nothing else does" "$(ls "${FAKE_DIR}/ssm" | tr '|' '/' | tr '\n' ' ')" \
-  "$P/APP_MODE $P/KEPT /order-pool/dev/state/backend/instance-id "
+  "$P/APP_MODE $P/JWT_REFRESH_TOKEN_SECRET $P/JWT_TOKEN_SECRET $P/KEPT /order-pool/dev/state/backend/instance-id "
 contains "and it says which" "$OUTPUT" "Removing KEPT_LONGER"
 
 # refused TEXT WHY MESSAGE — a file that is refused before any change.
@@ -67,11 +68,16 @@ refused $'A=file:///etc/hosts\n' "a value the CLI would read from a file" "start
 refused $'A=1\nA=\n' "a key set twice, once blank" "A is in"
 refused $'A=1\nhidden line\n' "a line that isn't KEY=VALUE" "Line 2"
 refused $'A=hidden1\nA=hidden2\n' "a key set twice" "A is in"
+LONG=hidden-hidden-hidden-hidden-hidden
+refused $'APP_MODE=STAGING\n' "a file without login secrets" "JWT_TOKEN_SECRET in"
+refused $'APP_MODE=STAGING\nJWT_TOKEN_SECRET=hidden\nJWT_REFRESH_TOKEN_SECRET='"$LONG" "a short login secret" "at least 32"
+refused $'APP_MODE=STAGING\nJWT_TOKEN_SECRET='"$LONG"$'\nJWT_REFRESH_TOKEN_SECRET=hidden' "a short refresh secret" "JWT_REFRESH_TOKEN_SECRET in"
+refused $'APP_MODE=STAGING\nJWT_TOKEN_SECRET='"$LONG"$'\nJWT_REFRESH_TOKEN_SECRET='"$LONG" "the same secret twice" "must differ"
 refused $'# nothing\n' "an empty file" "sets nothing"
 
 new_world fresh
 echo "AWS_REGION=eu-north-1" > "${FAKE_ROOT}/config/prod.env"
-printf 'APP_MODE=PROD\n' > "${FAKE_ROOT}/config/prod.secrets.env"
+printf 'APP_MODE=PROD\n%s' "$JWT_LINES" > "${FAKE_ROOT}/config/prod.secrets.env"
 run backend/env-to-ssm.sh prod
 succeeds "APP_MODE=PROD in prod"
 printf 'APP_MODE=STAGING\n' > "${FAKE_ROOT}/config/prod.secrets.env"
@@ -80,7 +86,7 @@ fails "dev's mode in prod"
 
 new_world fresh
 set_param $P/OLD old
-secrets $'APP_MODE=STAGING\n'
+secrets "$JWT_LINES"$'APP_MODE=STAGING\n'
 run backend/env-to-ssm.sh dev --check
 succeeds "--check on a good file"
 equals "sends and removes nothing" "$(calls | grep -cE 'put-parameter|delete-parameter')" "0"
@@ -97,7 +103,7 @@ fails "deploy.sh with a settings file that's wrong"
 equals "stops before building anything" "$(calls | grep -vc 'sts get-caller-identity')" "0"
 
 new_world fresh
-cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+fill_in_secrets
 run backend/env-to-ssm.sh dev
 succeeds "the template itself has the right shape"
 

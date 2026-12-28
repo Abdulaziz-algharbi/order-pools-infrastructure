@@ -41,7 +41,7 @@ render_remote_script() {
 # instance says it deployed something; DEPLOYED_TAG is then what.
 run_on_instance() {
   local script status=0
-  REMOTE_RESULT="kept" # until the script has been sent
+  REMOTE_RESULT="unsent" # until the script has been sent
   script="$(mktemp)" || return 1
   render_remote_script "$1" > "$script" || return 1
   log_info "Running it on ${INSTANCE_ID} via SSM (no SSH, no open port involved)..."
@@ -57,7 +57,9 @@ run_on_instance() {
 # explain_failure — one sentence on what is running after a failed deploy.
 explain_failure() {
   case "$REMOTE_RESULT" in
-    kept) echo "It failed before the running backend was touched: that one still runs." ;;
+    unsent) echo "Nothing reached the instance: whatever ran there before still does." ;;
+    none) echo "It failed before starting anything, and no backend was running before it: there is NO BACKEND running. Fix what the lines above say, then deploy again." ;;
+    kept) echo "It failed before the backend that was there was touched. Check that it still answers: curl -sf https://${BACKEND_DOMAIN}/ready" ;;
     deployed*) echo "In fact ${REMOTE_RESULT#deployed } IS running and healthy, but a step after that failed on the instance. Fix that and deploy again." ;;
     went-back*) echo "The backend went back to ${REMOTE_RESULT#went-back } (with its settings), which is healthy." ;;
     busy) echo "Another deploy or rollback is still running on the instance. Try again when it's done." ;;

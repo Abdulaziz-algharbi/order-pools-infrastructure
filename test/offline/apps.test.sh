@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/helpers.sh"
 apps_world() {
   new_world existing
   use_state
-  cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+  fill_in_secrets
 }
 
 apps_world
@@ -14,6 +14,12 @@ ANSWERS=yes run ./deploy-apps.sh dev
 succeeds "deploy-apps.sh"
 all_answered "deploy-apps.sh"
 matches_snapshot deploy-apps
+
+apps_world
+cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+ANSWERS=yes run ./deploy-apps.sh dev
+fails "deploy-apps.sh with the template's login secrets"
+equals "stops before changing anything" "$(calls | grep -cE 'iam|put-parameter|gh workflow')" "0"
 
 apps_world
 ANSWERS=no run ./deploy-apps.sh dev
@@ -26,7 +32,7 @@ ANSWERS=yes run ./deploy-apps.sh dev
 contains "it says so when a repo's deploys are paused" "$OUTPUT" "DEPLOY_PAUSED=true"
 
 new_world fresh
-cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+fill_in_secrets
 ANSWERS=$'owner@example.com\nyes' run ./deploy.sh dev
 succeeds "deploy.sh with a secrets file"
 contains "goes on to deploy the apps" "$(calls)" "gh workflow run deploy.yml --repo Abdulaziz-algharbi/order-pools-app"

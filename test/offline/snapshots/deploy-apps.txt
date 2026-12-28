@@ -1,5 +1,7 @@
 aws[-] sts get-caller-identity
 aws[-] sts get-caller-identity --output json
+aws[eu-north-1] sts get-caller-identity
+aws[eu-north-1] sts get-caller-identity --output json
 gh auth status
 aws[eu-north-1] ssm get-parameter --name /order-pool/dev/state/backend/instance-id --query Parameter.Value --output text
 aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].PublicIpAddress' --output text
@@ -36,8 +38,6 @@ aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/APP_MODE --type
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/STAGING_MONGO_URI --type SecureString '--value=mongodb+srv://abdulazizalgharbi8_db_user:REPLACE_ME@cluster0.bvsdj3c.mongodb.net/order-pool?appName=Cluster0' --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/FRONTEND_URL --type SecureString --value=https://dev-app.aziz-g.click --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/COOKIE_DOMAIN --type SecureString --value=aziz-g.click --overwrite --output json
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_SECRET --type SecureString --value=REPLACE_ME --overwrite --output json
-aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_SECRET --type SecureString --value=REPLACE_ME --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_TTL --type SecureString --value=1h --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_TTL --type SecureString --value=7d --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SMTP_HOST --type SecureString --value=email-smtp.eu-north-1.amazonaws.com --overwrite --output json
@@ -59,6 +59,8 @@ aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_1_EM
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_1_PASSWORD --type SecureString --value=REPLACE_ME --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_2_EMAIL --type SecureString --value=REPLACE_ME --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/SEED_ADMIN_2_PASSWORD --type SecureString --value=REPLACE_ME --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_TOKEN_SECRET --type SecureString --value=an-access-secret-of-32-characters --overwrite --output json
+aws[eu-north-1] ssm put-parameter --name /order-pool/dev/backend/JWT_REFRESH_TOKEN_SECRET --type SecureString --value=a-refresh-secret-of-32-characters --overwrite --output json
 aws[eu-north-1] ssm get-parameters-by-path --path /order-pool/dev/backend/ --output json
 gh workflow run deploy.yml --repo Abdulaziz-algharbi/order-pools-backend --ref main -f environment=dev
 gh variable get DEPLOY_PAUSED --env dev --repo Abdulaziz-algharbi/order-pools-backend

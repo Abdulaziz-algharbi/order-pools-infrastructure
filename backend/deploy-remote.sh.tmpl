@@ -15,6 +15,7 @@
 # "RESULT: ...", which lib/deploy.sh reads:
 #   deployed <tag>     that image is running and healthy
 #   kept               it failed before the running container was touched
+#   none               it failed before starting anything, and nothing was running
 #   went-back <tag>    the release failed; the last healthy one runs again
 #   down               the release failed and nothing healthy is running
 #   busy               another deploy is running; this one did nothing
@@ -65,6 +66,8 @@ running_tag() {
   [[ -f "$COMPOSE_FILE" ]] || return 0
   docker compose -f "$COMPOSE_FILE" ps --format '{{.Image}}' api 2>/dev/null | head -n 1 | sed 's/.*://'
 }
+
+[[ -n "$(running_tag || true)" ]] || RESULT="none"
 
 if [[ "$IMAGE_TAG" == "previous" ]]; then
   LAST_GOOD="$(last_good_tag)"

@@ -9,7 +9,7 @@ succeeds "the first run pins the account"
 contains "in config/dev.local.env" "$(cat "${FAKE_ROOT}/config/dev.local.env")" "AWS_ACCOUNT_ID_PINNED=111122223333"
 
 echo "AWS_ACCOUNT_ID_PINNED=999999999999" > "${FAKE_ROOT}/config/dev.local.env"
-cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
+fill_in_secrets
 : > "${FAKE_DIR}/calls.log"
 while IFS= read -r script; do
   ANSWERS=dev run "$script" dev
