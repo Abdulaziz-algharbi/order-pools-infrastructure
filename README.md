@@ -201,7 +201,7 @@ Each repo needs these set as **environment variables** (not secrets — none of 
 | Repo | Variables |
 |---|---|
 | `order-pools-app` | `FRONTEND_DEPLOY_ROLE_ARN`, `AWS_REGION`, `BACKEND_DOMAIN`; optionally `DEPLOY_PAUSED` |
-| `order-pools-backend` | `BACKEND_DEPLOY_ROLE_ARN`, `AWS_REGION`, `BACKEND_PORT`; optionally `DEPLOY_PAUSED` |
+| `order-pools-backend` | `BACKEND_DEPLOY_ROLE_ARN`, `AWS_REGION`; optionally `DEPLOY_PAUSED` |
 
 A GitHub Actions runner resolves AWS resource IDs exactly the way your laptop does — `aws ssm get-parameter --name /order-pool/<env>/state/backend/instance-id`, etc. — which is the entire reason those IDs live in SSM Parameter Store as the canonical copy (`lib/state.sh`) rather than only in a local, gitignored cache file a runner could never see.
 

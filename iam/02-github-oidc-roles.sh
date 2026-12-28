@@ -1,22 +1,6 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "02-github-oidc-roles.sh failed at line ${LINENO}"' ERR
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment>}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
 # GitHub owner/repo names — shared across environments, only the
 # `environment:` claim in each trust policy varies per-environment.
@@ -281,6 +265,12 @@ BACKEND_POLICY=$(jq -n \
         Effect: "Allow",
         Action: ["ssm:GetParameter","ssm:GetParametersByPath"],
         Resource: $stateArn
+      },
+      {
+        Sid: "RecordRelease",
+        Effect: "Allow",
+        Action: ["ssm:PutParameter"],
+        Resource: ($stateArn | sub("\\*$"; "last-release-id"))
       },
       {
         Sid: "SendDeployCommandToTaggedInstances",

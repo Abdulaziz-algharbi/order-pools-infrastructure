@@ -1,21 +1,7 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "destroy.sh failed at line ${LINENO} — some resources may already be gone; ./status.sh '"'"'${ENVIRONMENT:-<env>}'"'"' shows what remains, and re-running this script is safe (every step below tolerates a resource already being absent)."' ERR
-
-INFRA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment> (e.g. dev)}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
+FAILURE_HINT="some resources may already be gone; ./status.sh shows what remains, and re-running this script is safe (every step tolerates a resource already being absent)"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/init.sh"
 
 # =====================================================================
 # S3 BUCKET DESTRUCTION POLICY (documented per project requirement):

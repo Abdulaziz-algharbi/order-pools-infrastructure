@@ -1,26 +1,12 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "env-to-ssm.sh failed at line ${LINENO}"' ERR
+USAGE="<environment> [--check]"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment> [--check]}"
 # --check: only read the file and say what is wrong with it. deploy.sh does
 # that first, before spending twenty minutes building the environment.
 CHECK_ONLY="${2:-}"
 [[ -z "$CHECK_ONLY" || "$CHECK_ONLY" == "--check" ]] || die "Unknown option '${CHECK_ONLY}'."
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
 
 SECRETS_FILE="${INFRA_ROOT}/config/${ENVIRONMENT}.secrets.env"
 [[ -f "$SECRETS_FILE" ]] || die "Missing ${SECRETS_FILE}. Copy config/${ENVIRONMENT}.secrets.env.example to that path and fill in real values first (it's gitignored — never commit it)."

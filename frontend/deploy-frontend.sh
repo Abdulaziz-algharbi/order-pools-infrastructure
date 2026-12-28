@@ -1,24 +1,10 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "deploy-frontend.sh failed at line ${LINENO}"' ERR
+USAGE="<environment> [path-to-order-pools-app]"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment> [path-to-order-pools-app]}"
 # Sibling checkout default, same convention as deploy-backend.sh.
 FRONTEND_REPO_PATH="${2:-${INFRA_ROOT}/../order-pools-app}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
 
 FRONTEND_REPO_PATH="$(cd "$FRONTEND_REPO_PATH" && pwd)"
 [[ -f "${FRONTEND_REPO_PATH}/package.json" ]] || die "No package.json at ${FRONTEND_REPO_PATH} — pass the correct order-pools-app path as the 2nd argument."

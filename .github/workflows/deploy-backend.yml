@@ -2,13 +2,11 @@
 # order-pools-backend's own workflow via
 #   uses: Abdulaziz-algharbi/order-pools-infrastructure/.github/workflows/deploy-backend.yml@main
 #
-# This exists so the "how do we get a build onto the EC2 instance"
-# logic has exactly one implementation (mirroring backend/deploy-backend.sh
-# and backend/deploy-remote.sh.tmpl), not a second copy pasted into the
-# backend repo's own workflow. It does NOT build the image — that needs
-# order-pools-backend's own source checked out, which naturally happens
-# in the CALLING workflow, which also tests the image and pushes it to
-# ECR before calling this.
+# It runs backend/deploy-image.sh, the same script a deploy from a laptop
+# runs, so there is one way to get an image onto the instance. It does NOT
+# build the image — that needs order-pools-backend's own source checked
+# out, which naturally happens in the CALLING workflow, which also tests
+# the image and pushes it to ECR before calling this.
 #
 # Cross-repo reuse works here without a PAT/deploy key because reusable
 # workflows (on: workflow_call) are specifically designed to be callable
@@ -44,20 +42,14 @@ jobs:
     # (infrastructure/iam/02-github-oidc-roles.sh) checks that claim.
     environment: ${{ inputs.environment }}
     steps:
-      - name: Checkout infrastructure (for deploy-remote.sh.tmpl and lib/)
-        # `repository:` must be explicit here. actions/checkout@v4's
-        # default (no `repository:` given) resolves `${{ github.repository }}`,
-        # and inside a job that belongs to a CALLED reusable workflow,
-        # that context reflects the CALLER's repo (order-pools-backend),
-        # not the repo this workflow file itself lives in — confirmed
-        # live: an earlier run without this checked out order-pools-backend
-        # by default, which has no backend/deploy-remote.sh.tmpl at all,
-        # so the render step failed with "no such file". This is a real,
-        # non-obvious quirk of reusable workflows, not documentation
-        # guesswork.
-        uses: actions/checkout@v4
+      # This repository, at the very commit this workflow file is from: the
+      # caller picks one version and gets the workflow and its scripts
+      # together. (Without `repository:` it would be the caller's: inside a
+      # called workflow, github.repository is the repo that calls.)
+      - uses: actions/checkout@v4
         with:
-          repository: Abdulaziz-algharbi/order-pools-infrastructure
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
 
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -65,67 +57,9 @@ jobs:
           role-to-assume: ${{ vars.BACKEND_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Resolve resource IDs from SSM Parameter Store
-        id: resolve
-        # These were written by backend/01-ec2-instance.sh,
-        # backend/03-target-group.sh, backend/05-ecr-repository.sh and
-        # backend/06-log-group.sh under /order-pool/<env>/state/backend/...
-        # — the exact same values your laptop would read via
-        # lib/state.sh's get_output.
-        run: |
-          set -Eeuo pipefail
-          PATH_PREFIX="/order-pool/${{ inputs.environment }}/state/backend"
-          {
-            echo "instance_id=$(aws ssm get-parameter --name "${PATH_PREFIX}/instance-id" --query Parameter.Value --output text)"
-            echo "tg_arn=$(aws ssm get-parameter --name "${PATH_PREFIX}/target-group-arn" --query Parameter.Value --output text)"
-            echo "repository_uri=$(aws ssm get-parameter --name "${PATH_PREFIX}/ecr-repository-uri" --query Parameter.Value --output text)"
-            echo "log_group=$(aws ssm get-parameter --name "${PATH_PREFIX}/log-group-name" --query Parameter.Value --output text)"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Render the remote deploy script
-        # Identical placeholder substitution to backend/deploy-backend.sh
-        # — same template, same mechanism, just invoked from a runner
-        # instead of a laptop.
-        run: |
-          sed \
-            -e "s|__PROJECT__|order-pool|g" \
-            -e "s|__ENVIRONMENT__|${{ inputs.environment }}|g" \
-            -e "s|__BACKEND_PORT__|${{ vars.BACKEND_PORT }}|g" \
-            -e "s|__AWS_REGION__|${{ vars.AWS_REGION }}|g" \
-            -e "s|__IMAGE_REPOSITORY__|${{ steps.resolve.outputs.repository_uri }}|g" \
-            -e "s|__IMAGE_TAG__|${{ inputs.image_tag }}|g" \
-            -e "s|__LOG_GROUP__|${{ steps.resolve.outputs.log_group }}|g" \
-            backend/deploy-remote.sh.tmpl > /tmp/deploy-remote.sh
-
-      - name: Run it on the instance via SSM (no SSH involved)
-        # The same helper deploy-backend.sh uses (lib/ssm.sh): send the
-        # script as an AWS-RunShellScript command, poll until it finishes
-        # (up to 10 minutes — longer than `aws ssm wait command-executed`'s
-        # ~100s, which a pull + seed + up-to-90s health check can exceed),
-        # print its output, and fail the job unless it succeeded.
-        # The comment uses a short SHA: send-command's --comment has a
-        # hard 100-char limit (ValidationException, confirmed live).
-        run: |
-          set -Eeuo pipefail
-          source lib/common.sh
-          source lib/ssm.sh
-          ssm_run_script "${{ steps.resolve.outputs.instance_id }}" \
-            "order-pool ${{ inputs.environment }} backend deploy (run ${{ github.run_id }}, ${GITHUB_SHA:0:7})" \
-            /tmp/deploy-remote.sh
-
-      - name: Wait for the ALB target group to report healthy
-        run: |
-          set -Eeuo pipefail
-          TG_ARN="${{ steps.resolve.outputs.tg_arn }}"
-          INSTANCE_ID="${{ steps.resolve.outputs.instance_id }}"
-          for _ in $(seq 1 20); do
-            HEALTH=$(aws elbv2 describe-target-health --target-group-arn "$TG_ARN" --targets "Id=${INSTANCE_ID}" \
-              --query 'TargetHealthDescriptions[0].TargetHealth.State' --output text)
-            if [ "$HEALTH" == "healthy" ]; then
-              echo "Target is healthy."
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error::Target group never reported healthy within 100s (last state: $HEALTH)"
-          exit 1
+      - name: Deploy the image
+        # Inputs reach the script as variables, never pasted into it.
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: ./backend/deploy-image.sh "$ENVIRONMENT" "$IMAGE_TAG"

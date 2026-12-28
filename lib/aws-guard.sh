@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pre-flight checks. Every top-level script sources this (after
-# common.sh) before doing anything else — fails loudly and immediately
+# Pre-flight checks. Every top-level script gets this (through
+# lib/init.sh) before doing anything else — fails loudly and immediately
 # rather than letting an AWS CLI call halfway through a script error out
 # with little context.
 

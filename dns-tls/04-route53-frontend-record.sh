@@ -1,22 +1,6 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "04-route53-frontend-record.sh failed at line ${LINENO}"' ERR
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment>}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
 HOSTED_ZONE_ID="$(get_output "$ENVIRONMENT" dns-tls/hosted-zone-id)"
 DIST_DOMAIN_NAME="$(get_output "$ENVIRONMENT" frontend/distribution-domain-name)"

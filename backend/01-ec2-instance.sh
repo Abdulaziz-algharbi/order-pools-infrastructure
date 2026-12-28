@@ -1,22 +1,6 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "01-ec2-instance.sh failed at line ${LINENO}"' ERR
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment>}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
 SUBNET_ID="$(get_output "$ENVIRONMENT" network/public-subnet-1-id)"
 EC2_SG_ID="$(get_output "$ENVIRONMENT" security/backend-sg-id)"
@@ -61,7 +45,7 @@ else
   trap 'rm -f "$USER_DATA_FILE"' EXIT
   sed \
     -e "s|__PROJECT__|${PROJECT}|g" \
-    "${SCRIPT_DIR}/bootstrap.sh.tmpl" > "$USER_DATA_FILE"
+    "${INFRA_ROOT}/backend/bootstrap.sh.tmpl" > "$USER_DATA_FILE"
 
   log_info "Launching ${INSTANCE_TYPE} instance in subnet ${SUBNET_ID}..."
   # --associate-public-ip-address plus the subnet's own

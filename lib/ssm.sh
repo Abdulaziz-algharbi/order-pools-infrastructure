@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Shared helper for running a script on an instance through SSM Run
-# Command, sourced by backend/deploy-backend.sh and
-# backend/rollback-backend.sh. Like lib/common.sh, only ever `source`d.
+# Command, sourced by lib/deploy.sh. Like lib/common.sh, only ever `source`d.
 
 # ssm_run_script INSTANCE_ID COMMENT SCRIPT_FILE [TIMEOUT_SECONDS]
 # Sends SCRIPT_FILE to the instance as an AWS-RunShellScript command,

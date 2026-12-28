@@ -27,7 +27,9 @@ for f in $(git ls-files -co --exclude-standard '*.sh' 'test/offline/bin/*' | gre
 done
 shellcheck --severity=warning "${scripts[@]}" || problem "shellcheck"
 if command -v actionlint >/dev/null; then
-  actionlint || problem "actionlint"
+  # actionlint 1.7.12 doesn't know job.workflow_repository/_sha yet (GitHub
+  # documents them under "Contexts" for called workflows).
+  actionlint -ignore 'property "workflow_(repository|sha)" is not defined' || problem "actionlint"
 else
   echo "  (actionlint isn't installed: workflows not checked)"
 fi

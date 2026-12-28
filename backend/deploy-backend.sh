@@ -1,28 +1,14 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "deploy-backend.sh failed at line ${LINENO}"' ERR
+USAGE="<environment> [path-to-order-pools-backend]"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
+# shellcheck source=lib/deploy.sh
+source "${INFRA_ROOT}/lib/deploy.sh"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-INFRA_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/ssm.sh"
-
-ENVIRONMENT="${1:?Usage: $0 <environment> [path-to-order-pools-backend]}"
 # Defaults to the sibling checkout — matches the orderPool/{infrastructure,
 # order-pools-app,order-pools-backend} layout already assumed by this
 # project.
 BACKEND_REPO_PATH="${2:-${INFRA_ROOT}/../order-pools-backend}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
 require_cmd docker git jq
 
 # --- What this does ------------------------------------------------------
@@ -39,14 +25,9 @@ require_cmd docker git jq
 BACKEND_REPO_PATH="$(cd "$BACKEND_REPO_PATH" && pwd)"
 [[ -f "${BACKEND_REPO_PATH}/Dockerfile" ]] || die "No Dockerfile at ${BACKEND_REPO_PATH} — pass the correct order-pools-backend path as the 2nd argument."
 
-INSTANCE_ID="$(get_output "$ENVIRONMENT" backend/instance-id)"
-TG_ARN="$(get_output "$ENVIRONMENT" backend/target-group-arn)"
+load_backend_ids
 REPOSITORY_NAME="$(get_output "$ENVIRONMENT" backend/ecr-repository-name)"
-REPOSITORY_URI="$(get_output "$ENVIRONMENT" backend/ecr-repository-uri)"
-LOG_GROUP_NAME="$(get_output "$ENVIRONMENT" backend/log-group-name)"
-for v in INSTANCE_ID TG_ARN REPOSITORY_NAME REPOSITORY_URI LOG_GROUP_NAME; do
-  [[ -n "${!v}" && "${!v}" != "None" ]] || die "${v} missing — run backend/01-ec2-instance.sh, 03-target-group.sh, 05-ecr-repository.sh and 06-log-group.sh first."
-done
+[[ -n "$REPOSITORY_NAME" && "$REPOSITORY_NAME" != "None" ]] || die "The ECR repository is missing — run backend/05-ecr-repository.sh first."
 
 PARAM_COUNT="$(aws ssm get-parameters-by-path --path "/${PROJECT}/${ENVIRONMENT}/backend/" --query 'length(Parameters)' --output text)"
 [[ "$PARAM_COUNT" != "0" ]] || die "No parameters found under /${PROJECT}/${ENVIRONMENT}/backend/ — run backend/env-to-ssm.sh first."
@@ -81,28 +62,4 @@ else
   docker push "$IMAGE"
 fi
 
-log_info "Rendering the remote deployment script..."
-REMOTE_SCRIPT_FILE="$(mktemp)"
-trap 'rm -f "$REMOTE_SCRIPT_FILE"' EXIT
-sed \
-  -e "s|__PROJECT__|${PROJECT}|g" \
-  -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
-  -e "s|__BACKEND_PORT__|${BACKEND_PORT}|g" \
-  -e "s|__AWS_REGION__|${AWS_REGION}|g" \
-  -e "s|__IMAGE_REPOSITORY__|${REPOSITORY_URI}|g" \
-  -e "s|__IMAGE_TAG__|${IMAGE_TAG}|g" \
-  -e "s|__LOG_GROUP__|${LOG_GROUP_NAME}|g" \
-  "${SCRIPT_DIR}/deploy-remote.sh.tmpl" > "$REMOTE_SCRIPT_FILE"
-
-log_info "Deploying ${IMAGE_TAG} on ${INSTANCE_ID} via SSM (no SSH, no open port involved)..."
-ssm_run_script "$INSTANCE_ID" "order-pool ${ENVIRONMENT} backend deploy ${IMAGE_TAG:0:12}" "$REMOTE_SCRIPT_FILE" \
-  || die "Deployment failed — see the remote output above. If the new container started but never got healthy, the backend is down: run backend/rollback-backend.sh ${ENVIRONMENT} to go back to the last image that was healthy here."
-
-log_info "Instance-side deployment succeeded. Waiting for the ALB target group to report healthy..."
-wait_target_healthy "$TG_ARN" "$INSTANCE_ID" \
-  || die "The instance's own health check passed, so this may just need a little longer — check: aws elbv2 describe-target-health --target-group-arn ${TG_ARN}"
-
-put_output "$ENVIRONMENT" "backend/last-release-id" "$IMAGE_TAG"
-log_info "Deployment complete — ${IMAGE_TAG} is live and healthy behind the ALB."
-log_info "Verify:  curl -sf https://${BACKEND_DOMAIN}/ping"
-log_info "Logs:    aws logs tail ${LOG_GROUP_NAME} --follow"
+"${INFRA_ROOT}/backend/deploy-image.sh" "$ENVIRONMENT" "$IMAGE_TAG"

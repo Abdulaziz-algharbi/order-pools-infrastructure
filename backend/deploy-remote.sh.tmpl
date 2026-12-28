@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs on the EC2 instance via `aws ssm send-command` — never over SSH.
-# Placeholders are substituted by deploy-backend.sh / rollback-backend.sh
-# (and the GitHub reusable workflow) before this is sent.
+# Placeholders are substituted by render_remote_script (lib/deploy.sh)
+# before this is sent.
 #
 # Deploys one image of the backend: pulls it from ECR, writes its
 # settings from SSM Parameter Store, seeds the admins, and (re)starts the

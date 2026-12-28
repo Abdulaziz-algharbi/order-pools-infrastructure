@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-set -Eeuo pipefail
-trap 'log_error "verify-dev.sh failed at line ${LINENO}"' ERR
-
 # Read-only. Never creates, modifies, or deletes anything — every check
 # below is a `describe-*`/`get-*`/`list-*` call or a live HTTP request.
 # This formalizes the manual console walkthrough from the first
@@ -13,24 +10,13 @@ trap 'log_error "verify-dev.sh failed at line ${LINENO}"' ERR
 # something here fails, just a fast, structured way to know WHAT failed
 # before going and looking.
 
-INFRA_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/common.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/aws-guard.sh"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/lib/state.sh"
-
 # Defaults to 'dev' (unlike every other script, which requires the
 # environment explicitly) — this script's filename already commits to
 # one environment; pass a different one explicitly if this ever gets
 # reused for 'prod'.
-ENVIRONMENT="${1:-dev}"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/common.env"
-# shellcheck source=/dev/null
-source "${INFRA_ROOT}/config/${ENVIRONMENT}.env"
-check_account_region "$ENVIRONMENT"
+set -- "${1:-dev}"
+# shellcheck source=lib/init.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 

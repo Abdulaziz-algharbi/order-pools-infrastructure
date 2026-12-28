@@ -73,7 +73,8 @@ lacks "sends nothing" "$(calls)" "send-command"
 deployable_world
 ANSWERS=yes run backend/rollback-backend.sh dev abc123
 contains "a rollback can name an image" "$(cat "${FAKE_DIR}/sent-script.sh")" 'IMAGE_TAG="abc123"'
-cp "${FAKE_DIR}/sent-script.sh" "${WORLD}/rolled-back.sh"
+WORLD_ROLLED_BACK="${WORLD}/rolled-back.sh"
+cp "${FAKE_DIR}/sent-script.sh" "$WORLD_ROLLED_BACK"
 run backend/deploy-backend.sh dev "$APP"
 equals "deploy and rollback send the same script but for the tag" \
   "$(sed "s/${SHA}/abc123/" "${FAKE_DIR}/sent-script.sh")" "$(cat "${WORLD}/rolled-back.sh")"
@@ -87,10 +88,21 @@ run backend/deploy-backend.sh dev "$APP"
 fails "a release the load balancer finds unhealthy"
 equals "isn't recorded" "$(get_param /order-pool/dev/state/backend/last-release-id)" ""
 
-# GitHub fills in the same template in its own workflow.
-placeholders() { grep -vE '^[[:space:]]*#' "${REPO}/$1" | grep -oE '__[A-Z_]+__' | sort -u; }
-equals "the GitHub workflow fills in every placeholder too" \
-  "$(placeholders .github/workflows/deploy-backend.yml)" "$(placeholders backend/deploy-remote.sh.tmpl)"
+# What GitHub runs: a runner has no local cache, and only the image's tag.
+new_world fresh
+use_state
+run backend/deploy-image.sh dev abc123
+succeeds "deploy-image.sh, as GitHub runs it"
+equals "sends the same script as a deploy from a laptop" \
+  "$(cat "${FAKE_DIR}/sent-script.sh")" "$(cat "${WORLD_ROLLED_BACK}")"
+equals "and records the release" "$(get_param /order-pool/dev/state/backend/last-release-id)" "abc123"
+for bad in "" "a b" 'x|y' '-x' '$(id)'; do
+  new_world fresh
+  use_state
+  run backend/deploy-image.sh dev "$bad"
+  fails "'${bad}' isn't an image tag"
+  lacks "and nothing is sent" "$(calls)" "send-command"
+done
 
 echo " on the instance"
 # on_instance TAG — runs the script that rollback-backend.sh really sends
