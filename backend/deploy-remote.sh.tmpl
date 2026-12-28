@@ -8,7 +8,17 @@
 # container with Docker Compose. A rollback is the same script with
 # IMAGE_TAG="previous": a rollback IS a deploy, of an image that already
 # ran here, so there is one way to start the backend, not two.
+#
+# A release that doesn't get healthy is replaced by the last one that did,
+# together with the settings it ran with. The last line on stdout is always
+# "RESULT: ...", which lib/deploy.sh reads:
+#   deployed <tag>     that image is running and healthy
+#   kept               it failed before the running container was touched
+#   went-back <tag>    the release failed; the last healthy one runs again
+#   down               the release failed and nothing healthy is running
+#   busy               another deploy is running; this one did nothing
 set -Eeuo pipefail
+umask 077 # the files written here are root's alone: some hold secrets
 
 PROJECT="__PROJECT__"
 ENVIRONMENT="__ENVIRONMENT__"
@@ -27,11 +37,29 @@ HISTORY_FILE="${APP_ROOT}/deployed-tags"
 # Images kept on disk for a quick rollback (ECR keeps more; an image not
 # here is just pulled again).
 KEEP_LOCAL_IMAGES=3
+# compose.yml and .env of the last release that got healthy.
+LAST_GOOD_DIR="${APP_ROOT}/last-good"
 REGISTRY="${IMAGE_REPOSITORY%%/*}"
+
+RESULT="kept"
+trap 'echo "RESULT: ${RESULT}"' EXIT
+
+# One at a time, wherever it comes from (GitHub, a laptop, a rollback): two
+# of them would overwrite each other's files. The lock goes when this
+# script (and any docker command it started) has ended, however it ended.
+exec 9> "${APP_ROOT}/deploy.lock"
+flock -n 9 || {
+  RESULT="busy"
+  echo "Another deploy or rollback is running on this instance. Try again when it's done." >&2
+  exit 1
+}
+# Only now: before the lock, these files are the other deploy's.
+trap 'rm -f "${ENV_FILE}.new" "${COMPOSE_FILE}.new"; echo "RESULT: ${RESULT}"' EXIT
 
 touch "$HISTORY_FILE"
 last_good_tag() { tail -n 1 "$HISTORY_FILE" | awk '{print $2}'; }
 # Tag of the image the backend container is running now, if there is one.
+is_ready() { curl -fsS --max-time 3 "http://localhost:${BACKEND_PORT}/ready" >/dev/null; }
 running_tag() {
   [[ -f "$COMPOSE_FILE" ]] || return 0
   docker compose -f "$COMPOSE_FILE" ps --format '{{.Image}}' api 2>/dev/null | head -n 1 | sed 's/.*://'
@@ -40,10 +68,9 @@ running_tag() {
 if [[ "$IMAGE_TAG" == "previous" ]]; then
   LAST_GOOD="$(last_good_tag)"
   RUNNING="$(running_tag || true)"
-  if [[ -n "$LAST_GOOD" && "$RUNNING" != "$LAST_GOOD" ]]; then
-    # The last deploy failed its health check (or the container is down),
-    # so what's running, if anything, isn't the last image that passed
-    # here: go back to that one.
+  if [[ -n "$LAST_GOOD" ]] && { [[ "$RUNNING" != "$LAST_GOOD" ]] || ! is_ready; }; then
+    # The backend is down, or what's running isn't the last image that was
+    # healthy here: go back to that one.
     IMAGE_TAG="$LAST_GOOD"
   else
     # Everything's healthy: go back to the newest earlier deploy with a
@@ -70,7 +97,9 @@ echo "--- Pulling the image from ECR ---"
 # its content, so the local copy is exactly what was pushed.)
 aws ecr get-login-password --region "$AWS_REGION" \
   | docker login --username AWS --password-stdin "$REGISTRY"
-if ! docker pull "$IMAGE"; then
+# -q: SSM returns only the first 24,000 characters of what this prints, and
+# the RESULT line is the last.
+if ! docker pull -q "$IMAGE"; then
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
     || { docker logout "$REGISTRY"; echo "${IMAGE} is neither in ECR nor on this instance." >&2; exit 1; }
   echo "Could not pull ${IMAGE} (expired from ECR?) — using the copy on this instance."
@@ -79,17 +108,15 @@ docker logout "$REGISTRY"
 
 echo "--- Writing environment file from SSM Parameter Store ---"
 # Every parameter under /project/env/backend/ becomes one KEY=VALUE
-# line. Written to a temp file and moved into place atomically
-# (`mv` within the same filesystem is atomic) so nothing ever reads a
-# half-written env file. Only root reads it (the Docker daemon, to pass
+# line. Written next to the real file, which it replaces only
+# together with compose.yml below, so a release that stops before that
+# leaves the running one's settings as they are. Only root reads it (the Docker daemon, to pass
 # the values into the container).
 aws ssm get-parameters-by-path \
   --path "/${PROJECT}/${ENVIRONMENT}/backend/" \
   --with-decryption --region "$AWS_REGION" \
   --query 'Parameters[]' --output json \
   | jq -r '.[] | "\(.Name | split("/") | last)=\(.Value)"' > "${ENV_FILE}.new"
-chmod 600 "${ENV_FILE}.new"
-mv "${ENV_FILE}.new" "$ENV_FILE"
 
 echo "--- Seeding the two predefined admin accounts (idempotent, check-and-create) ---"
 # order-pools-backend/scripts/seed-admins.ts does a findOne-then-create
@@ -106,7 +133,7 @@ echo "--- Seeding the two predefined admin accounts (idempotent, check-and-creat
 # `format: raw` below — never through a shell, so a value with spaces,
 # `&` or `$` (e.g. `SMTP_FROM=Order Pool <no-reply@...>`, the Mongo URI)
 # arrives intact.
-docker run --rm --env-file "$ENV_FILE" "$IMAGE" node dist/scripts/seed-admins.js
+docker run --rm --env-file "${ENV_FILE}.new" "$IMAGE" node dist/scripts/seed-admins.js
 
 echo "--- Writing ${COMPOSE_FILE} ---"
 # What runs, rewritten on every deploy (the image tag is the only part
@@ -153,18 +180,17 @@ services:
         mode: non-blocking
         max-buffer-size: 4m
 EOF
-mv "${COMPOSE_FILE}.new" "$COMPOSE_FILE"
 
-echo "--- Starting the container (replaces the running one, if any) ---"
+# start_and_wait — runs what compose.yml says (replacing the running
+# container, if any) and waits until the app is ready.
+
+#
 # `up -d` compares the running container with compose.yml and recreates
 # it when the image (or anything else) changed: stop the old one
 # (SIGTERM), start the new one. That gap is this project's in-place
-# deploy downtime — a few seconds, the same trade-off as the systemd
-# restart before it. --remove-orphans removes containers of services
-# that are no longer in the file.
-docker compose -f "$COMPOSE_FILE" up -d --remove-orphans
-
-echo "--- Waiting for the app to be ready on :${BACKEND_PORT}/ready ---"
+# deploy downtime, a few seconds. --remove-orphans removes containers of
+# services that are no longer in the file.
+#
 # /ready, not /ping: /ready is 200 only once MongoDB is connected, so a
 # release that can't reach its database fails here and is never recorded
 # as good. order-pools-backend/src/server.ts starts the HTTP server only
@@ -172,22 +198,56 @@ echo "--- Waiting for the app to be ready on :${BACKEND_PORT}/ready ---"
 # and Docker restarts it (restart: unless-stopped). 30 attempts * 3s =
 # ~90s leaves room for a briefly unreachable Atlas (a fresh instance's IP
 # not yet on the allow-list, a transient blip) to come good on a retry.
-for i in $(seq 1 30); do
-  if curl -fsS "http://localhost:${BACKEND_PORT}/ready" >/dev/null; then
-    echo "Health check passed."
-    break
-  fi
-  if [[ "$i" -eq 30 ]]; then
-    echo "Health check FAILED after 30 attempts (~90s) — ${IMAGE} did not come up healthy." >&2
-    echo "--- container status ---" >&2
-    docker compose -f "$COMPOSE_FILE" ps -a >&2 || true
-    echo "--- last 50 log lines (all of them: aws logs tail ${LOG_GROUP} --log-stream-names ${STREAM}) ---" >&2
-    docker compose -f "$COMPOSE_FILE" logs --tail 50 api >&2 || true
+start_and_wait() {
+  docker compose -f "$COMPOSE_FILE" up -d --remove-orphans || return 1
+  echo "--- Waiting for the app to be ready on :${BACKEND_PORT}/ready ---"
+  for _ in $(seq 1 30); do
+    is_ready && return 0
+    sleep 3
+  done
+  return 1
+}
+
+echo "--- Starting the container (replaces the running one, if any) ---"
+mv "${ENV_FILE}.new" "$ENV_FILE"
+mv "${COMPOSE_FILE}.new" "$COMPOSE_FILE"
+RESULT="down" # until something is known to be healthy again
+if ! start_and_wait; then
+  echo "${IMAGE} did not come up healthy." >&2
+  echo "--- container status ---" >&2
+  docker compose -f "$COMPOSE_FILE" ps -a >&2 || true
+  echo "--- last 50 log lines (all of them: aws logs tail ${LOG_GROUP} --log-stream-names ${STREAM}) ---" >&2
+  docker compose -f "$COMPOSE_FILE" logs --tail 50 api >&2 || true
+
+  # The settings go back with the image: a wrong setting breaks a release
+  # as easily as wrong code does.
+  if [[ ! -f "${LAST_GOOD_DIR}/compose.yml" ]]; then
+    echo "No earlier healthy release was kept on this instance, so there is nothing to go back to." >&2
     exit 1
   fi
-  sleep 3
-done
+  GOOD_TAG="$(sed -n 's/^    image: .*://p' "${LAST_GOOD_DIR}/compose.yml")"
+  echo "--- Going back to the last healthy release: ${GOOD_TAG} ---"
+  cp "${LAST_GOOD_DIR}/.env" "$ENV_FILE"
+  cp "${LAST_GOOD_DIR}/compose.yml" "$COMPOSE_FILE"
+  if start_and_wait; then
+    RESULT="went-back ${GOOD_TAG}"
+  else
+    echo "The last healthy release doesn't get healthy any more either (is the database reachable?)." >&2
+    docker compose -f "$COMPOSE_FILE" logs --tail 50 api >&2 || true
+  fi
+  exit 1
+fi
+echo "Health check passed."
+RESULT="deployed ${IMAGE_TAG}"
 
+# Prepared aside and swapped in, so the settings and the image kept for
+# going back always belong together.
+rm -rf "${LAST_GOOD_DIR}.new"
+mkdir "${LAST_GOOD_DIR}.new"
+cp "$ENV_FILE" "${LAST_GOOD_DIR}.new/.env"
+cp "$COMPOSE_FILE" "${LAST_GOOD_DIR}.new/compose.yml"
+rm -rf "$LAST_GOOD_DIR"
+mv "${LAST_GOOD_DIR}.new" "$LAST_GOOD_DIR"
 # Only a healthy deploy goes into the history, so "previous" never
 # rolls back to an image that failed here.
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ${IMAGE_TAG}" >> "$HISTORY_FILE"

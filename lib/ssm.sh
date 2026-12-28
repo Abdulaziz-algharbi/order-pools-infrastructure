@@ -5,7 +5,8 @@
 # ssm_run_script INSTANCE_ID COMMENT SCRIPT_FILE [TIMEOUT_SECONDS]
 # Sends SCRIPT_FILE to the instance as an AWS-RunShellScript command,
 # waits until it finishes, prints its stdout/stderr, and returns 0 only
-# if it succeeded.
+# if it succeeded. What it printed is also left in SSM_STDOUT, and
+# SSM_SENT says whether the instance got the command at all.
 #
 # Why not `aws ssm wait command-executed`: that waiter gives up after
 # ~100s (20 polls x 5s) and then just reports the command as still in
@@ -17,15 +18,21 @@
 ssm_run_script() {
   local instance_id="$1" comment="$2" script_file="$3" timeout="${4:-600}"
   local commands_json command_id status waited=0
+  SSM_STDOUT=""
+  SSM_SENT="false"
 
-  commands_json="$(jq -n --arg script "$(cat "$script_file")" '{commands: [$script]}')"
+  # Callers test this function with ||, which switches `set -e` off in it:
+  # every step that may fail needs its own way out.
+  commands_json="$(jq -n --arg script "$(cat "$script_file")" '{commands: [$script]}')" || return 1
   # --comment is limited to 100 characters by the API.
   command_id="$(aws ssm send-command \
     --instance-ids "$instance_id" \
     --document-name "AWS-RunShellScript" \
     --comment "${comment:0:100}" \
     --parameters "$commands_json" \
-    --query 'Command.CommandId' --output text)"
+    --query 'Command.CommandId' --output text)" || { log_error "AWS refused to send the command to ${instance_id}."; return 1; }
+  # shellcheck disable=SC2034 # read by lib/deploy.sh
+  SSM_SENT="true"
   log_info "SSM command ${command_id} sent to ${instance_id}; waiting for it to finish (up to ${timeout}s)..."
 
   while :; do
@@ -46,8 +53,9 @@ ssm_run_script() {
   done
 
   echo "--- remote stdout ---"
-  aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
-    --query 'StandardOutputContent' --output text
+  SSM_STDOUT="$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
+    --query 'StandardOutputContent' --output text)"
+  echo "$SSM_STDOUT"
   echo "--- remote stderr ---"
   aws ssm get-command-invocation --command-id "$command_id" --instance-id "$instance_id" \
     --query 'StandardErrorContent' --output text

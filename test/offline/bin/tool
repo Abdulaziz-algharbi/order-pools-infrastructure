@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stands in for docker, gh, curl, npm and sleep (helpers.sh copies it under
+# Stands in for docker, gh, curl, npm, flock and sleep (helpers.sh copies it under
 # those names): writes the call down next to the aws ones and succeeds. A
 # test makes it answer or fail through FAKE_DIR/tools.sh, a function
 # `tool` that gets the name and the arguments.

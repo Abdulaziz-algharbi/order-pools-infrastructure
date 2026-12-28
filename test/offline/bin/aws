@@ -108,7 +108,13 @@ case "$CALL" in
     jq -r '.commands[0]' <<<"$(opt --parameters)" > "${FAKE_DIR}/sent-script.sh"
     echo "cmd-0fake" ;;
   "ssm get-command-invocation")
-    if [[ "$QUERY" == "Status" ]]; then echo "Success"; else echo "(output)"; fi ;;
+    case "$QUERY" in
+      Status) echo "Success" ;;
+      StandardOutputContent) # what the script that was sent would end with
+        echo "(output)"
+        echo "RESULT: deployed $(sed -n 's/^IMAGE_TAG="\([^"]*\)".*/\1/p' "${FAKE_DIR}/sent-script.sh" | sed 's/^previous$/theonebefore/')" ;;
+      *) echo "(output)" ;;
+    esac ;;
 
   "sts get-caller-identity")
     if [[ "$QUERY" == "Account" ]]; then echo "111122223333"

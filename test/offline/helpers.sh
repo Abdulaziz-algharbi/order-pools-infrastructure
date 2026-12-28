@@ -34,7 +34,7 @@ new_world() {
   [[ -f "${FAKE_ROOT}/lib/common.sh" ]] || { echo "Could not copy the repo to ${FAKE_ROOT}" >&2; exit 1; }
   cp "${REPO}/test/offline/bin/aws" "${WORLD}/bin/aws"
   local name
-  for name in docker gh curl npm sleep ssh wget dig nc; do
+  for name in docker gh curl npm sleep flock ssh wget dig nc; do
     cp "${REPO}/test/offline/bin/tool" "${WORLD}/bin/${name}"
   done
   # The deploy script runs on Ubuntu, which has tac; macOS doesn't.

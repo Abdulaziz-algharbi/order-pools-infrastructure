@@ -34,13 +34,34 @@ render_remote_script() {
 }
 
 # run_on_instance IMAGE_TAG COMMENT — sends the script and waits for it.
-# IMAGE_TAG may be "previous" (see deploy-remote.sh.tmpl).
+# IMAGE_TAG may be "previous" (see deploy-remote.sh.tmpl). REMOTE_RESULT is
+# then what the script's RESULT line says, or empty if it never got there.
+# 15 minutes: a slow pull, then twice up to 3 minutes of waiting for the
+# app (the new release, and the one it goes back to). Succeeds only if the
+# instance says it deployed something; DEPLOYED_TAG is then what.
 run_on_instance() {
   local script status=0
-  script="$(mktemp)"
-  render_remote_script "$1" > "$script"
+  REMOTE_RESULT="kept" # until the script has been sent
+  script="$(mktemp)" || return 1
+  render_remote_script "$1" > "$script" || return 1
   log_info "Running it on ${INSTANCE_ID} via SSM (no SSH, no open port involved)..."
-  ssm_run_script "$INSTANCE_ID" "$2" "$script" || status=$?
+  ssm_run_script "$INSTANCE_ID" "$2" "$script" 900 || status=$?
+  # shellcheck disable=SC2153 # both set by ssm_run_script
+  [[ "$SSM_SENT" == "false" ]] || REMOTE_RESULT="$(sed -n 's/^RESULT: //p' <<<"$SSM_STDOUT" | tail -n 1)"
   rm -f "$script"
-  return "$status"
+  [[ "$status" -eq 0 && "$REMOTE_RESULT" == "deployed "?* ]] || return 1
+  # shellcheck disable=SC2034 # for the scripts that source this
+  DEPLOYED_TAG="${REMOTE_RESULT#deployed }"
+}
+
+# explain_failure — one sentence on what is running after a failed deploy.
+explain_failure() {
+  case "$REMOTE_RESULT" in
+    kept) echo "It failed before the running backend was touched, so nothing changed." ;;
+    deployed*) echo "In fact ${REMOTE_RESULT#deployed } IS running and healthy, but a step after that failed on the instance. Fix that and deploy again." ;;
+    went-back*) echo "The backend went back to ${REMOTE_RESULT#went-back } (with its settings), which is healthy." ;;
+    busy) echo "Another deploy or rollback is still running on the instance. Try again when it's done." ;;
+    down) echo "The BACKEND IS DOWN: neither this release nor an earlier one is healthy. Read the log lines above, then fix and deploy again, or name an image: backend/rollback-backend.sh ${ENVIRONMENT} <image-tag>." ;;
+    *) echo "It isn't known what is running: the instance never reported back. Check: curl -sf https://${BACKEND_DOMAIN}/ready" ;;
+  esac
 }

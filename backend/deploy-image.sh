@@ -12,17 +12,18 @@ source "${INFRA_ROOT}/lib/deploy.sh"
 # doing that from a laptop.
 IMAGE_TAG="${2:-}"
 [[ "$IMAGE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Usage: $0 ${USAGE}"
+[[ "$IMAGE_TAG" != "previous" ]] || die "To go back to the previous image, use backend/rollback-backend.sh ${ENVIRONMENT}."
 load_backend_ids
 
 log_info "Deploying ${IMAGE_TAG}..."
 run_on_instance "$IMAGE_TAG" "order-pool ${ENVIRONMENT} backend deploy ${IMAGE_TAG:0:12}" \
-  || die "Deployment failed — see the remote output above. If the new container started but never got healthy, the backend is down: run backend/rollback-backend.sh ${ENVIRONMENT} to go back to the last image that was healthy here."
+  || die "${IMAGE_TAG} was NOT deployed (see the output above). $(explain_failure)"
 
 log_info "Instance-side deployment succeeded. Waiting for the ALB target group to report healthy..."
 wait_target_healthy "$TG_ARN" "$INSTANCE_ID" \
   || die "The instance's own health check passed, so this may just need a little longer — check: aws elbv2 describe-target-health --target-group-arn ${TG_ARN}"
 
-put_output "$ENVIRONMENT" "backend/last-release-id" "$IMAGE_TAG"
+put_output "$ENVIRONMENT" "backend/last-release-id" "$DEPLOYED_TAG"
 log_info "Deployment complete — ${IMAGE_TAG} is live and healthy behind the ALB."
 log_info "Verify:  curl -sf https://${BACKEND_DOMAIN}/ready"
 log_info "Logs:    aws logs tail ${LOG_GROUP_NAME} --follow"
