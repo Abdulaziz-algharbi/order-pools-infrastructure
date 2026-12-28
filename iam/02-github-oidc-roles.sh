@@ -5,7 +5,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib/init.sh"
 # GitHub owner/repo names — shared across environments, only the
 # `environment:` claim in each trust policy varies per-environment.
 readonly GITHUB_OWNER="Abdulaziz-algharbi"
-readonly GITHUB_INFRA_REPO="order-pools-infrastructure"
 readonly GITHUB_BACKEND_REPO="order-pools-backend"
 readonly GITHUB_FRONTEND_REPO="order-pools-app"
 
@@ -120,73 +119,36 @@ trust_policy_for() {
 }
 
 # =====================================================================
-# 2. order-pool-<env>-infra-deploy — the broadest role, since it runs
-# deploy.sh/destroy.sh, which between them touch every AWS service this
-# project uses (ECR and CloudWatch Logs included, for the backend's image
-# repository and log group). For a real company this would be a much larger effort
-# to enumerate a fully minimal action list per service; for this
-# project's scale, AWS managed "FullAccess" policies for the services it
-# owns are a deliberate, documented simplification — EXCEPT for IAM,
-# which gets a narrow, hand-written policy instead, because a CI role
-# that can freely create/modify IAM roles and policies is a well-known
-# privilege-escalation path (it could grant itself anything). That
-# custom IAM policy is also deliberately scoped to exclude the very
-# roles this script creates — this role can manage the EC2 instance
-# role it's meant to, but not touch its own trust policy or the other
-# two deploy roles.
+# 2. No role for deploy.sh/destroy.sh: a person runs those (README,
+# "GitHub Actions"). An earlier version of this script created one, with
+# full access to nine services, that nothing ever used. Removed here if
+# this account still has it.
 # =====================================================================
-INFRA_ROLE_NAME="${PROJECT}-${ENVIRONMENT}-infra-deploy"
-create_or_update_role "$INFRA_ROLE_NAME" "$(trust_policy_for "$GITHUB_INFRA_REPO")"
-
-for policy_arn in \
-  "arn:aws:iam::aws:policy/AmazonVPCFullAccess" \
-  "arn:aws:iam::aws:policy/ElasticLoadBalancingFullAccess" \
-  "arn:aws:iam::aws:policy/AmazonS3FullAccess" \
-  "arn:aws:iam::aws:policy/CloudFrontFullAccess" \
-  "arn:aws:iam::aws:policy/AmazonRoute53FullAccess" \
-  "arn:aws:iam::aws:policy/AWSCertificateManagerFullAccess" \
-  "arn:aws:iam::aws:policy/AmazonSSMFullAccess" \
-  "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryFullAccess" \
-  "arn:aws:iam::aws:policy/CloudWatchLogsFullAccess"; do
-  aws iam attach-role-policy --role-name "$INFRA_ROLE_NAME" --policy-arn "$policy_arn"
-done
-
-INFRA_IAM_POLICY=$(jq -n \
-  --arg roleArn "arn:aws:iam::${ACCOUNT_ID}:role/${PROJECT}-*-ec2-role" \
-  --arg profileArn "arn:aws:iam::${ACCOUNT_ID}:instance-profile/${PROJECT}-*-ec2-profile" \
-  '{
-    Version: "2012-10-17",
-    Statement: [
-      {
-        Sid: "ManageOnlyTheEc2InstanceRole",
-        Effect: "Allow",
-        Action: [
-          "iam:CreateRole","iam:GetRole","iam:DeleteRole",
-          "iam:PutRolePolicy","iam:GetRolePolicy","iam:DeleteRolePolicy",
-          "iam:AttachRolePolicy","iam:DetachRolePolicy",
-          "iam:CreateInstanceProfile","iam:GetInstanceProfile","iam:DeleteInstanceProfile",
-          "iam:AddRoleToInstanceProfile","iam:RemoveRoleFromInstanceProfile",
-          "iam:TagRole","iam:PassRole"
-        ],
-        Resource: [$roleArn, $profileArn]
-      }
-    ]
-  }')
-put_policy "$INFRA_ROLE_NAME" "${PROJECT}-${ENVIRONMENT}-infra-iam-scope" "$INFRA_IAM_POLICY"
-
-INFRA_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${INFRA_ROLE_NAME}"
-put_output "$ENVIRONMENT" "iam/infra-deploy-role-arn" "$INFRA_ROLE_ARN"
-log_info "Infra deploy role ready: ${INFRA_ROLE_ARN}"
+UNUSED_ROLE_NAME="${PROJECT}-${ENVIRONMENT}-infra-deploy"
+if aws iam get-role --role-name "$UNUSED_ROLE_NAME" >/dev/null 2>&1; then
+  log_info "Deleting the unused role ${UNUSED_ROLE_NAME}..."
+  ATTACHED="$(aws iam list-attached-role-policies --role-name "$UNUSED_ROLE_NAME" --query 'AttachedPolicies[].PolicyArn' --output text)"
+  for policy_arn in $ATTACHED; do
+    aws iam detach-role-policy --role-name "$UNUSED_ROLE_NAME" --policy-arn "$policy_arn"
+  done
+  INLINE="$(aws iam list-role-policies --role-name "$UNUSED_ROLE_NAME" --query 'PolicyNames[]' --output text)"
+  for policy_name in $INLINE; do
+    aws iam delete-role-policy --role-name "$UNUSED_ROLE_NAME" --policy-name "$policy_name"
+  done
+  aws iam delete-role --role-name "$UNUSED_ROLE_NAME"
+  aws ssm delete-parameter --name "/${PROJECT}/${ENVIRONMENT}/state/iam/infra-deploy-role-arn" >/dev/null 2>&1 || true
+fi
 
 # =====================================================================
 # 3. order-pool-<env>-frontend-deploy — tightly scoped: only the one S3
-# bucket this environment's frontend uses, only the one CloudFront
-# distribution, only the SSM parameters needed to look those up.
+# bucket this environment's frontend uses, CloudFront invalidations, and
+# the SSM parameters needed to look those up.
 # =====================================================================
 FRONTEND_ROLE_NAME="${PROJECT}-${ENVIRONMENT}-frontend-deploy"
 create_or_update_role "$FRONTEND_ROLE_NAME" "$(trust_policy_for "$GITHUB_FRONTEND_REPO")"
 
 FRONTEND_POLICY=$(jq -n \
+  --arg distributionArn "arn:aws:cloudfront::${ACCOUNT_ID}:distribution/*" \
   --arg bucketArn "arn:aws:s3:::${PROJECT}-${ENVIRONMENT}-frontend" \
   --arg paramArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/state/frontend/*" \
   '{
@@ -199,10 +161,10 @@ FRONTEND_POLICY=$(jq -n \
         Resource: [$bucketArn, "\($bucketArn)/*"]
       },
       {
-        Sid: "InvalidateOwnDistribution",
+        Sid: "InvalidateDistributions",
         Effect: "Allow",
         Action: ["cloudfront:CreateInvalidation","cloudfront:GetInvalidation"],
-        Resource: "*"
+        Resource: $distributionArn
       },
       {
         Sid: "ResolveOwnResourceIds",
@@ -212,13 +174,9 @@ FRONTEND_POLICY=$(jq -n \
       }
     ]
   }')
-# Note: CloudFront's CreateInvalidation/GetInvalidation actions don't
-# support resource-level (per-distribution) IAM restriction — Resource
-# must be "*" for these specific actions. The distribution ID this role
-# can invalidate is still effectively scoped in practice, because it's
-# only ever resolved from THIS environment's own SSM parameter path
-# above, but be aware this specific statement is broader than the
-# others if you're auditing this policy.
+# Any distribution of this account, not just this one: its ID changes when
+# an environment is rebuilt, and this script isn't run again then. The
+# worst it allows is emptying another environment's cache.
 put_policy "$FRONTEND_ROLE_NAME" "${PROJECT}-${ENVIRONMENT}-frontend-scope" "$FRONTEND_POLICY"
 
 FRONTEND_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${FRONTEND_ROLE_NAME}"
@@ -231,15 +189,13 @@ log_info "Frontend deploy role ready: ${FRONTEND_ROLE_ARN}"
 # SSM commands against instances tagged for this project/environment
 # (not a specific instance ID — IDs aren't known at policy-authoring
 # time and can change if the instance is ever relaunched), and reading
-# both the state/ and backend/ SSM namespaces this role needs at deploy
-# time.
+# the resource IDs under state/backend. Not the app's secrets.
 # =====================================================================
 BACKEND_ROLE_NAME="${PROJECT}-${ENVIRONMENT}-backend-deploy"
 create_or_update_role "$BACKEND_ROLE_NAME" "$(trust_policy_for "$GITHUB_BACKEND_REPO")"
 
 BACKEND_POLICY=$(jq -n \
   --arg stateArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/state/backend/*" \
-  --arg secretsArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/backend/*" \
   --arg documentArn "arn:aws:ssm:${AWS_REGION}::document/AWS-RunShellScript" \
   --arg repositoryArn "arn:aws:ecr:${AWS_REGION}:${ACCOUNT_ID}:repository/${PROJECT}-${ENVIRONMENT}-backend" \
   '{
@@ -334,16 +290,17 @@ BACKEND_POLICY=$(jq -n \
 #    the SendCommand condition above is what actually bounds which
 #    instances this role can ever act on in the first place.
 put_policy "$BACKEND_ROLE_NAME" "${PROJECT}-${ENVIRONMENT}-backend-scope" "$BACKEND_POLICY"
-# Secrets read permission (SecureString) — kept as its own statement via
-# a second put-role-policy call would be equivalent; combined here isn't
-# possible since STAGING_MONGO_URI etc. need KMS decrypt implicitly granted
-# by the default aws/ssm key policy (see iam/01-ec2-instance-role.sh's
-# note on this) — no extra kms:Decrypt statement required.
-BACKEND_SECRETS_POLICY=$(jq -n --arg secretsArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/backend/*" '{
-  Version: "2012-10-17",
-  Statement: [{ Sid: "PushAppSecrets", Effect: "Allow", Action: ["ssm:PutParameter","ssm:GetParameter","ssm:GetParametersByPath"], Resource: $secretsArn }]
-}')
-put_policy "$BACKEND_ROLE_NAME" "${PROJECT}-${ENVIRONMENT}-backend-secrets-scope" "$BACKEND_SECRETS_POLICY"
+# Nothing here touches the app's secrets (/<project>/<env>/backend/*):
+# only backend/env-to-ssm.sh writes them, from a laptop, and only the
+# instance reads them. This role can still run a script on that instance,
+# so whoever controls the backend repo's deploys could reach them there:
+# protect that repo's main branch and environment.
+# An earlier version of this script did allow it, in a policy of its own.
+OLD_SECRETS_POLICY="${PROJECT}-${ENVIRONMENT}-backend-secrets-scope"
+if aws iam get-role-policy --role-name "$BACKEND_ROLE_NAME" --policy-name "$OLD_SECRETS_POLICY" >/dev/null 2>&1; then
+  log_info "Taking away the backend role's access to the app's secrets..."
+  aws iam delete-role-policy --role-name "$BACKEND_ROLE_NAME" --policy-name "$OLD_SECRETS_POLICY"
+fi
 
 BACKEND_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${BACKEND_ROLE_NAME}"
 put_output "$ENVIRONMENT" "iam/backend-deploy-role-arn" "$BACKEND_ROLE_ARN"
@@ -356,9 +313,8 @@ log_info "=========================================="
 log_info "Configure these as repository/environment VARIABLES (not secrets — none of these are"
 log_info "sensitive, they're role ARNs) in each repo's Settings > Environments > ${ENVIRONMENT}:"
 log_info ""
-log_info "  ${GITHUB_INFRA_REPO}:    INFRA_DEPLOY_ROLE_ARN    = ${INFRA_ROLE_ARN}"
 log_info "  ${GITHUB_FRONTEND_REPO}: FRONTEND_DEPLOY_ROLE_ARN = ${FRONTEND_ROLE_ARN}"
 log_info "  ${GITHUB_BACKEND_REPO}:  BACKEND_DEPLOY_ROLE_ARN  = ${BACKEND_ROLE_ARN}"
-log_info "  All three repos also need: AWS_REGION = ${AWS_REGION}"
+log_info "  Both repos also need: AWS_REGION = ${AWS_REGION}"
 log_info ""
 log_info "Can be set via: gh variable set NAME --env ${ENVIRONMENT} --body VALUE --repo <owner>/<repo>"

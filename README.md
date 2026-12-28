@@ -162,18 +162,18 @@ This is **pull-based**: the instance pulls the image and reads its parameters ov
 
 ## 9. GitHub Actions
 
-Implemented (Phase 6). `iam/02-github-oidc-roles.sh <env>` creates one OIDC identity provider (account-wide, once) and three separate IAM roles, each trusted only by its own repo + this specific environment (via the token's `repository`/`environment` claims, not long-lived AWS access keys):
+Implemented (Phase 6). `iam/02-github-oidc-roles.sh <env>` creates one OIDC identity provider (account-wide, once) and two separate IAM roles, each trusted only by its own repo + this specific environment (via the token's `repository`/`environment` claims, not long-lived AWS access keys):
 
 ```text
-order-pool-<env>-infra-deploy      -> broad (could create/destroy the whole stack); provisioned but
-                                       DELIBERATELY not used by any workflow — see below
 order-pool-<env>-frontend-deploy   -> scoped to the frontend S3 bucket + CreateInvalidation; trusted by order-pools-app
 order-pool-<env>-backend-deploy    -> scoped to the backend's ECR repository (push) + ssm:SendCommand on Project/Environment-tagged
-                                       instances + read of /order-pool/<env>/state/backend/* and .../backend/*;
+                                       instances + read of /order-pool/<env>/state/backend/*, never the app's secrets;
                                        trusted by order-pools-backend
 ```
 
-**Infrastructure provisioning stays manual, on purpose — no `infra.yml` workflow exists.** `deploy.sh`/`destroy.sh` are run by a human, from a terminal, with that person's own AWS credentials and judgment in the loop. This was a deliberate call, not an oversight: application CI/CD (below) solves a real, recurring problem — app code changes often, and each deploy is a fast, low-risk, repeatable operation that should just happen on push. Infra doesn't have that shape. VPC/IAM/security-group/ALB changes are infrequent and high-blast-radius, not a "ship many times a day" workflow, and `infra-deploy` is by far the most privileged of the three roles — handing that much power to a CI pipeline triggerable by anything with push access is a materially bigger security surface than a human running it themselves, with the ability to Ctrl-C mid-`destroy.sh`. There's also no multi-person coordination problem here to justify it (solo project) — that's the actual scenario where infra-via-CI would earn its complexity. `iam/02-github-oidc-roles.sh` still provisions the `infra-deploy` role (harmless, unused, and cheap to keep around if a future team-scale need for it ever materializes), it's just never assumed by anything today.
+**Infrastructure provisioning stays manual, on purpose — no `infra.yml` workflow exists.** `deploy.sh`/`destroy.sh` are run by a human, from a terminal, with that person's own AWS credentials and judgment in the loop. This was a deliberate call, not an oversight: application CI/CD (below) solves a real, recurring problem — app code changes often, and each deploy is a fast, low-risk, repeatable operation that should just happen on push. Infra doesn't have that shape. VPC/IAM/security-group/ALB changes are infrequent and high-blast-radius, not a "ship many times a day" workflow: a role for them could create and destroy everything, and anyone with push access could trigger it. So no such role exists.
+
+**What the backend's role can still do:** run a script on the instance, which is what a deploy is. The instance can read this environment's settings, so whoever can deploy the backend could reach them there. Protect that repo's `main` branch and its GitHub environment accordingly.
 
 **Deploy workflows**, one per app repo (deliberately none in `order-pools-infrastructure` itself, whose `ci.yml` only runs the offline tests):
 
@@ -329,7 +329,7 @@ The IAM user running it needs `budgets:*` and `ce:*`, the account's root user mu
 - **One long-lived AWS credential, by necessity: the SES SMTP key.** SES's SMTP interface only accepts credentials derived from an IAM user's access key — it can't use the instance role. `email/01-ses.sh` confines it to a dedicated IAM user whose only permission (via a group, per AWS's current guidance) is `ses:SendRawEmail` from exactly `SES_FROM_ADDRESS`, and it's stored only in the gitignored secrets file and an SSM `SecureString`. Rotate by re-running the script with the old key removed from the secrets file, then deleting the old key once redeployed.
 - **No SSH, anywhere.** All administration is SSM Session Manager / Run Command, both authenticated via IAM, both leaving a CloudTrail-auditable record of who ran what — a meaningfully better audit story than SSH key access even setting aside the "no open port" benefit.
 - **IMDSv2 enforced** (`HttpTokens=required`) on the instance, closing the classic SSRF-to-stolen-instance-credentials path IMDSv1 is vulnerable to.
-- **Least-privilege IAM everywhere it was practical**: the EC2 instance role can only read its own SSM parameter path, pull its own ECR repository and write its own log group (`ecr:GetAuthorizationToken`, which has no resource to scope to, is the one `*`). The GitHub Actions OIDC roles are split three ways by concern (infra/frontend/backend) rather than one broad role.
+- **Least-privilege IAM everywhere it was practical**: the EC2 instance role can only read its own SSM parameter path, pull its own ECR repository and write its own log group (`ecr:GetAuthorizationToken`, which has no resource to scope to, is the one `*`). The GitHub Actions OIDC roles are split by app (frontend/backend), and neither can read or change the app's secrets in SSM.
 - **Secrets never touch git or a Docker layer** — real values live only in SSM `SecureString` parameters, fetched at deploy time into a root-only `chmod 600` env file that the Docker daemon passes to the container, which runs as the image's unprivileged `node` user (never root). They're not in the image, so pulling it from ECR exposes none of them.
 - **Single EC2 instance, in-place restart deploys.** No blue/green, no canary, no ASG — a deliberate, discussed trade-off for this project's current dev/demo stage (see [Backend deployment](#8-backend-deployment)). A failed deploy is an outage of a minute or two, until the last healthy release is back; there is no redundancy to fail over to today.
 - **`destroy.sh`'s bucket-emptying policy is irreversible by design** — see [Destroying environments](#16-destroying-environments).

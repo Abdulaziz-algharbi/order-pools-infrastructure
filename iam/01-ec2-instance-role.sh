@@ -56,7 +56,9 @@ fi
 # AmazonSSMManagedInstanceCore is the AWS-managed policy documented as
 # the minimum required for the SSM Agent to register an instance and
 # accept Session Manager / Run Command traffic — the standard way to get
-# "SSM instead of SSH", not something worth hand-rolling.
+# "SSM instead of SSH", not something worth hand-rolling. It also allows
+# reading EVERY parameter in the account, which ReadNoOtherParameters
+# below takes back.
 SSM_POLICY_ARN="arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 log_info "Ensuring ${SSM_POLICY_ARN} is attached..."
 aws iam attach-role-policy --role-name "$ROLE_NAME" --policy-arn "$SSM_POLICY_ARN"
@@ -66,7 +68,8 @@ aws iam attach-role-policy --role-name "$ROLE_NAME" --policy-arn "$SSM_POLICY_AR
 # log group, never "*" (with the one exception noted at
 # ecr:GetAuthorizationToken). A leaked or misused instance credential
 # can only ever read order-pool's own config and images, and write its
-# own logs — nothing else in the account.
+# own logs — no other parameter, image or log. That holds only because of the
+# Deny: a Deny beats any Allow, including the managed policy's.
 CUSTOM_POLICY_DOCUMENT=$(jq -n \
   --arg paramArn "arn:aws:ssm:${AWS_REGION}:${ACCOUNT_ID}:parameter/${PROJECT}/${ENVIRONMENT}/backend/*" \
   --arg repositoryArn "arn:aws:ecr:${AWS_REGION}:${ACCOUNT_ID}:repository/${ECR_REPOSITORY_NAME}" \
@@ -79,6 +82,12 @@ CUSTOM_POLICY_DOCUMENT=$(jq -n \
         Effect: "Allow",
         Action: ["ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath"],
         Resource: $paramArn
+      },
+      {
+        Sid: "ReadNoOtherParameters",
+        Effect: "Deny",
+        Action: ["ssm:GetParameter*"],
+        NotResource: $paramArn
       },
       {
         Sid: "GetRegistryLoginToken",

@@ -179,6 +179,9 @@ case "$CALL" in
   # --- IAM ---
   "iam get-role" | "iam get-instance-profile" | "iam get-user" | "iam get-group") exists ;;
   "iam list-open-id-connect-providers") count ;;
+  "iam get-role-policy") exists ;;
+  "iam list-attached-role-policies") printf 'arn:aws:iam::aws:policy/AmazonS3FullAccess\tarn:aws:iam::aws:policy/AmazonSSMFullAccess\n' ;;
+  "iam list-role-policies") echo "order-pool-dev-infra-iam-scope" ;;
   "iam list-access-keys") if [[ "$QUERY" == length* ]]; then echo 0; else echo ""; fi ;;
   "iam create-access-key") echo '{"AccessKey":{"AccessKeyId":"AKIAFAKE","SecretAccessKey":"fake-secret"}}' ;;
 

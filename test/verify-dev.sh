@@ -250,7 +250,7 @@ OIDC_PROVIDER_ARN="arn:aws:iam::${ACCOUNT_ID}:oidc-provider/token.actions.github
 OIDC_EXISTS="$(aws iam list-open-id-connect-providers --query "length(OpenIDConnectProviderList[?Arn=='${OIDC_PROVIDER_ARN}'])" --output text 2>/dev/null || echo "0")"
 check_eq "GitHub OIDC provider exists" "$OIDC_EXISTS" "1"
 
-for role_suffix in infra-deploy frontend-deploy backend-deploy; do
+for role_suffix in frontend-deploy backend-deploy; do
   role_name="${PROJECT}-${ENVIRONMENT}-${role_suffix}"
   if aws iam get-role --role-name "$role_name" >/dev/null 2>&1; then
     pass "IAM role exists (${role_name})"

@@ -59,6 +59,15 @@ run iam/02-github-oidc-roles.sh dev
 succeeds "GitHub roles"
 all_answered "GitHub roles"
 matches_snapshot github-roles
+lacks "GitHub gets no access to the app's secrets" "$(calls)" "parameter/order-pool/dev/backend"
+lacks "and no role to run deploy.sh" "$(calls)" "infra-deploy --assume"
+
+new_world existing
+run iam/02-github-oidc-roles.sh dev
+succeeds "GitHub roles, over an older setup"
+all_answered "GitHub roles, over an older setup"
+contains "deletes the unused role" "$(calls)" "iam delete-role --role-name order-pool-dev-infra-deploy"
+contains "and the policy that reached the secrets" "$(calls)" "iam delete-role-policy --role-name order-pool-dev-backend-deploy --policy-name order-pool-dev-backend-secrets-scope"
 
 new_world fresh
 cp "${FAKE_ROOT}/config/dev.secrets.env.example" "${FAKE_ROOT}/config/dev.secrets.env"
