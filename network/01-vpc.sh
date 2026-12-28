@@ -36,17 +36,15 @@ else
     --cidr-block "$VPC_CIDR" \
     --tag-specifications "$(tag_spec vpc "${PROJECT}-${ENVIRONMENT}-vpc")" \
     --query 'Vpc.VpcId' --output text)"
-
-  # DNS support/hostnames are OFF by default on a brand-new VPC. Both
-  # are needed: DNS support so instances can resolve public hostnames at
-  # all (required for the Atlas SRV lookup and for apt/npm registries),
-  # DNS hostnames so the instance gets a resolvable internal hostname
-  # (SSM and other AWS tooling expect this).
-  aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-support "Value=true"
-  aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames "Value=true"
-
   log_info "Created VPC: ${VPC_ID}"
 fi
+
+# Both are needed: DNS support so instances can resolve public hostnames at
+# all (Atlas, apt), DNS hostnames so the instance gets a resolvable internal
+# one (SSM and other AWS tooling expect it). Set on every run, not only at
+# creation: a run that stopped in between would leave them off for good.
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-support "Value=true"
+aws ec2 modify-vpc-attribute --vpc-id "$VPC_ID" --enable-dns-hostnames "Value=true"
 
 # Written to SSM Parameter Store (canonical) + the local outputs.env
 # cache — see lib/state.sh. Every later script reads this back via

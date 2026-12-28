@@ -69,7 +69,7 @@ Frontend and backend infrastructure are independent of each other (either half c
 - `docker` (with buildx, as in Docker Desktop) and `node`/`npm` — not needed to provision infrastructure, but required to deploy the applications from a laptop: `backend/deploy-backend.sh` builds the backend's Docker image, `frontend/deploy-frontend.sh` builds the frontend with npm.
 - `gh` (GitHub CLI), logged in with the `workflow` scope (`gh auth login`) — only for `deploy-apps.sh`, which asks each app repo's GitHub Actions workflow to deploy (see [Dev deployment](#5-dev-deployment)).
 - An AWS account with `aws configure` (or `AWS_PROFILE`) already working — verify with `aws sts get-caller-identity`.
-- That identity (an IAM user you manage yourself; these scripts never change its permissions) needs full access to EC2 (which covers the load balancer), VPC, IAM, S3, CloudFront, Route 53, ACM, SSM, SES, **ECR** and **CloudWatch Logs**, plus `budgets:*` and `ce:*` ([billing alerts](#billing-alerts)) and `tag:GetResources` (for `destroy.sh`'s leftover check). When a service is added here, add its permission to that user too. To check actions before a run fails on one:
+- That identity (an IAM user you manage yourself; these scripts never change its permissions) needs full access to EC2 (which covers the load balancer), VPC, IAM, S3, CloudFront, Route 53, ACM, SSM, SES, ECR, CloudWatch, CloudWatch Logs and SNS, plus `budgets:*` and `ce:*` ([billing alerts](#billing-alerts)) and `tag:GetResources` (for `destroy.sh`'s leftover check). When a service is added here, add its permission to that user too. To check actions before a run fails on one:
   `aws iam simulate-principal-policy --policy-source-arn "$(aws sts get-caller-identity --query Arn --output text)" --action-names ecr:CreateRepository logs:CreateLogGroup --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text`
 - A Route 53 hosted zone already created for your domain (NS/SOA records set at your registrar) — this project uses subdomains within an existing zone, it doesn't create the zone itself.
 - A MongoDB Atlas cluster — see [MongoDB Atlas](#14-mongodb-atlas). Not provisioned by this repo.
@@ -84,13 +84,13 @@ The very first script you run for a given environment prints the caller's AWS ac
 |---|---|---|
 | `config/common.env` | Yes | Values shared by every environment (project name, tag keys) |
 | `config/<env>.env` | Yes | Per-environment config: region, VPC/subnet CIDRs, instance type, root volume size, domain names |
-| `config/<env>.local.env` | **No** (gitignored) | Auto-generated account pin — see above — and the address for billing alerts |
+| `config/<env>.local.env` | **No** (gitignored) | Auto-generated account pin — see above — and the address for alarms and billing alerts |
 | `config/<env>.secrets.env` | **No** (gitignored) | Real application secrets (Atlas URI, JWT secrets, ...) — copy from the `.example` template and fill in |
 | `environments/<env>/outputs.env` | **No** (gitignored) | Local cache of resource IDs, for fast re-runs on your own machine |
 
 These are plain bash files, `source`d by every script — not dotenv files parsed by a library, which is why `config/<env>.env` can contain a bash array (`PUBLIC_SUBNET_CIDRS=(...)`).
 
-Resource IDs have a second, canonical home: **SSM Parameter Store**, under `/order-pool/<env>/state/...` (written by `lib/state.sh`). This is what lets a GitHub Actions runner (Phase 6, which has never seen your local `outputs.env`) resolve the same instance ID, bucket name, etc. that your laptop created. Application secrets live in a *separate* namespace, `/order-pool/<env>/backend/...` — see [Secrets](#10-secrets) for why these two must never overlap.
+Resource IDs have a second, canonical home: **SSM Parameter Store**, under `/order-pool/<env>/state/...` (written by `lib/state.sh`). This is what lets a GitHub Actions runner (which has never seen your local `outputs.env`) resolve the same instance ID, bucket name, etc. that your laptop created. Application secrets live in a *separate* namespace, `/order-pool/<env>/backend/...` — see [Secrets](#10-secrets) for why these two must never overlap.
 
 ## 5. Dev deployment
 
@@ -104,7 +104,7 @@ $EDITOR config/dev.secrets.env               # fill in the real Atlas password, 
 ./test/verify-dev.sh dev                     # pass/fail assertions — see below
 ```
 
-`deploy.sh` never builds or ships application code itself (see [GitHub Actions](#9-github-actions) for why that split matters). Its last step, when `config/<env>.secrets.env` already exists (as it does after a destroy, which leaves it on disk), is `deploy-apps.sh`; on a first build it stops and prints the steps above instead. So after the first build, bringing dev back is just `./deploy.sh dev`, answering two prompts. `deploy-apps.sh <env>` (also safe to run by itself, at any time):
+`deploy.sh` never builds or ships application code itself (see [GitHub Actions](#9-github-actions) for why that split matters). Its last step, when `config/<env>.secrets.env` already exists (as it does after a destroy, which leaves it on disk), is `deploy-apps.sh`; on a first build it stops and prints the steps above instead. So after the first build, bringing dev back is just `./deploy.sh dev`, answering its prompts (the very first time it also asks for the address for [alarms](#alarms)). `deploy-apps.sh <env>` (also safe to run by itself, at any time):
 
 1. shows the backend instance's current public IP and waits for you to confirm it's on MongoDB Atlas's Network Access list — every rebuild gets a new IP, and Atlas isn't managed by this repo (see [MongoDB Atlas](#14-mongodb-atlas)), so this stays a manual step;
 2. runs `email/01-ses.sh`, which recreates the SES SMTP IAM user that `destroy.sh` deleted and, after asking, writes a new SMTP key into `config/<env>.secrets.env` — the one there died with the old user;
@@ -112,6 +112,11 @@ $EDITOR config/dev.secrets.env               # fill in the real Atlas password, 
 4. runs `gh workflow run deploy.yml` on `main` in `order-pools-backend` and `order-pools-app`, so both are tested, built and deployed by CI exactly as a push would. While the environment was down, every push to either repo was tested but its deploy skipped, so this is what brings a rebuilt environment up to date.
 
 It only queues the two runs; follow them with `gh run list --repo <owner>/<repo> --workflow deploy.yml`. It warns if either repo has `DEPLOY_PAUSED` set ([GitHub Actions](#9-github-actions)), since that run would test but not deploy. To deploy from the laptop instead of CI (needs `docker` and `node`/`npm`): `./email/01-ses.sh dev`, `./backend/env-to-ssm.sh dev`, `./backend/deploy-backend.sh dev`, `./frontend/deploy-frontend.sh dev`.
+
+**Re-running is how you change something.** After editing a script or `config/<env>.env`, run that script (or all of `deploy.sh`): it finds what exists, applies its settings again, and finishes what an interrupted run left half-made. The exceptions, which need a rebuild (`./destroy.sh`, then `./deploy.sh`) or a change by hand:
+- domain names, `BACKEND_PORT` and `INSTANCE_TYPE`: the script stops or warns. For a new domain name, destroy *before* editing it;
+- `ROOT_VOLUME_GB`, the CIDR ranges and `backend/bootstrap.sh.tmpl` (it runs only on a new instance): **ignored without a warning**;
+- in the scripts themselves: the ALB's subnets and security group, the instance's launch options, the origin access control, the GitHub OIDC provider, and most tags.
 
 `test/verify-dev.sh` is read-only, like `status.sh`, but asserts explicit pass/fail per resource (existence, key config values, live HTTP checks) instead of just printing state — the closest thing this plain-bash toolkit has to a test suite, and a substitute for re-clicking through every AWS console page by hand after a change. Exits non-zero and lists every failure if anything's wrong.
 
@@ -121,7 +126,7 @@ If you also want GitHub Actions able to deploy this environment, run `./iam/02-g
 
 ## 6. Prod deployment
 
-Not yet configured. `config/prod.env.example` is a placeholder — copy it to `config/prod.env`, fill in production values (region, CIDRs, and note the domain convention: `dev` uses `dev-api.<domain>`/`dev-app.<domain>`, reserving the bare `api.<domain>`/`app.<domain>` for `prod`), then run the exact same command sequence with `prod` in place of `dev`. Before treating a `prod` environment built this way as genuinely production-grade, revisit the trade-offs in [Security considerations](#18-security-considerations) — several were explicitly accepted for a dev/demo stage and may not be the right call once real traffic/users are involved (single EC2 instance with no ASG, in-place restart deploys, single NAT-less AZ egress path).
+Not built yet. Copy `config/dev.env` to `config/prod.env` and change what differs (`ENVIRONMENT`, the CIDRs, and the domains: `dev` uses `dev-api.<domain>`/`dev-app.<domain>`, which leaves `api.<domain>`/`app.<domain>` for `prod`), copy `config/dev.secrets.env.example` to `config/prod.secrets.env` (with `APP_MODE=PROD` and `PROD_MONGO_URI`), then run the exact same command sequence with `prod` in place of `dev`. Before treating a `prod` environment built this way as genuinely production-grade, revisit the trade-offs in [Security considerations](#18-security-considerations) — several were explicitly accepted for a dev/demo stage and may not be the right call once real traffic/users are involved (single EC2 instance with no ASG, in-place restart deploys, single NAT-less AZ egress path).
 
 ## 7. Frontend deployment
 
@@ -136,7 +141,7 @@ CloudFront's `CustomErrorResponses` rewrite both 403 and 404 to `/index.html` wi
 
 ## 8. Backend deployment
 
-The backend ships as a **Docker image** built from `order-pools-backend/Dockerfile`. It is built once, tested, pushed to a private ECR repository (`backend/05-ecr-repository.sh`) tagged with its git commit SHA, and pulled by the instance. Nothing is compiled or installed on the instance at deploy time, so what runs there is byte-for-byte what was tested. It replaced an earlier flow that uploaded a tarball of `dist/` to an S3 bucket for the instance to download, then ran `npm ci` there under a systemd unit; that bucket and its permissions are gone, and the backend uses no S3 at all.
+The backend ships as a **Docker image** built from `order-pools-backend/Dockerfile`. It is built once, tested, pushed to a private ECR repository (`backend/05-ecr-repository.sh`) tagged with its git commit SHA, and pulled by the instance. Nothing is compiled or installed on the instance at deploy time, so what runs there is byte-for-byte what was tested.
 
 `backend/01-ec2-instance.sh` launches a single Ubuntu 24.04 LTS instance (AMI resolved dynamically via Canonical's own SSM public parameter — never hardcoded) with an encrypted gp3 root volume of `ROOT_VOLUME_GB` and Docker Engine + the Compose plugin installed (`backend/bootstrap.sh.tmpl`). There's no Node.js on it: the Node version is the image's.
 
@@ -153,7 +158,7 @@ The backend ships as a **Docker image** built from `order-pools-backend/Dockerfi
    - prunes old images, keeping the 3 most recently deployed.
 4. Polls the ALB target group until it reports healthy.
 
-On the instance, Docker (not systemd) keeps the backend running: the container has `restart: unless-stopped`, and the Docker service starts on boot. The container's stdout goes to CloudWatch Logs (`backend/06-log-group.sh`, retention `LOG_RETENTION_DAYS`, 7 days in dev), one stream per deploy: `aws logs tail /order-pool/<env>/backend --follow`. On stop, Docker sends `SIGTERM`, which `order-pools-backend/src/server.ts` handles to close the HTTP server and the Mongo connection cleanly.
+On the instance, Docker keeps the backend running: the container has `restart: unless-stopped`, and the Docker service starts on boot. The container's stdout goes to CloudWatch Logs (`backend/06-log-group.sh`, retention `LOG_RETENTION_DAYS`, 7 days in dev), one stream per deploy: `aws logs tail /order-pool/<env>/backend --follow`. On stop, Docker sends `SIGTERM`, which `order-pools-backend/src/server.ts` handles to close the HTTP server and the Mongo connection cleanly.
 
 This is **pull-based**: the instance pulls the image and reads its parameters over its own IAM role; nothing is ever pushed to it over SSH (there is no SSH — administration is SSM Session Manager only).
 
@@ -168,7 +173,7 @@ This is **pull-based**: the instance pulls the image and reads its parameters ov
 
 ## 9. GitHub Actions
 
-Implemented (Phase 6). `iam/02-github-oidc-roles.sh <env>` creates one OIDC identity provider (account-wide, once) and two separate IAM roles, each trusted only by its own repo + this specific environment (via the token's `repository`/`environment` claims, not long-lived AWS access keys):
+`iam/02-github-oidc-roles.sh <env>` creates one OIDC identity provider (account-wide, once) and two separate IAM roles, each trusted only by its own repo + this specific environment (via the token's `repository`/`environment` claims, not long-lived AWS access keys):
 
 ```text
 order-pool-<env>-frontend-deploy   -> scoped to the frontend S3 bucket + CreateInvalidation; trusted by order-pools-app
@@ -222,7 +227,7 @@ A GitHub Actions runner resolves AWS resource IDs exactly the way your laptop do
 - `/order-pool/<env>/state/...` — non-secret resource IDs (VPC, subnet, instance, ALB ARNs, ...), `String` type, written by every provisioning script.
 - `/order-pool/<env>/backend/...` — actual application secrets/config (`PORT`, `STAGING_MONGO_URI`, `JWT_TOKEN_SECRET`, ...), `SecureString` type, written only by `env-to-ssm.sh` from your local `config/<env>.secrets.env`.
 
-These must stay separate: `deploy-remote.sh.tmpl` builds the app's `.env` file with `get-parameters-by-path` against the `backend/` branch specifically — if resource-ID state ever lived there too, every deploy would leak junk keys like `instance-id=i-0abc...` into the running app's environment. (This exact bug existed briefly during development and was caught and fixed before Phase 6.)
+These must stay separate: `deploy-remote.sh.tmpl` builds the app's `.env` file with `get-parameters-by-path` against the `backend/` branch specifically — if resource-ID state ever lived there too, every deploy would leak junk keys like `instance-id=i-0abc...` into the running app's environment.
 
 **The secrets file is the truth.** `env-to-ssm.sh` makes the `backend/` branch match it exactly: it sends every value and removes a parameter the file no longer sets (or leaves blank). It checks the whole file first, so a malformed one changes nothing. The app picks changes up on its next deploy.
 
@@ -307,6 +312,7 @@ Every teardown step tolerates the resource already being gone (a partial/interru
 | EBS root volume (12 GB gp3) | ~$1/month |
 | S3 (frontend bucket) | Usage-based, negligible at this project's scale (a Vite build) |
 | ECR (backend images) | ~$0.10/GB-month stored; the lifecycle policy keeps at most `ECR_KEEP_IMAGES` images (5 in dev; a few hundred MB, since they share layers), so cents |
+| CloudWatch alarms, SNS emails | $0 or cents: within the free tier at this size (4 alarms, 3 metrics) |
 | CloudWatch Logs | ~$0.50/GB ingested + ~$0.03/GB-month stored, `LOG_RETENTION_DAYS` retention (7 in dev) — cents at dev's volume |
 | CloudFront | Usage-based; PriceClass_100 (NA/EU only) keeps it cheap, and the free tier covers meaningful traffic before any charge |
 | MongoDB Atlas M0 | $0 (free tier) |
@@ -326,8 +332,6 @@ Rough total for a `dev` environment left running continuously: **~$45-50/month**
 | `reconciler-silent` | no payment check has finished for 30 minutes |
 
 It uses the same address as the billing alerts, asked for once. **AWS first sends a "Subscription Confirmation" email: nothing else arrives until its link is clicked.** While an environment is being built, before the app's first deploy, `app-down` and `reconciler-silent` go off; they recover when the app is up. `destroy.sh` deletes the alarms and keeps the SNS topic (free), so the address stays confirmed. `./status.sh <env>` shows each alarm's state.
-
-The IAM user running it needs SNS and CloudWatch access besides the permissions above.
 
 ### Billing alerts
 

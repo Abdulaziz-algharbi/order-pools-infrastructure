@@ -21,6 +21,15 @@ if [[ -n "$EXISTING_INSTANCE_ID" && "$EXISTING_INSTANCE_ID" != "None" ]]; then
   log_info "Found existing instance: ${EXISTING_INSTANCE_ID} — reusing it."
   log_info "(This script never re-runs bootstrap on an existing instance — terminate it manually first for a clean rebuild.)"
   INSTANCE_ID="$EXISTING_INSTANCE_ID"
+  read -r CURRENT_TYPE STATE < <(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
+    --query 'Reservations[0].Instances[0].[InstanceType,State.Name]' --output text)
+  [[ "$CURRENT_TYPE" == "$INSTANCE_TYPE" ]] \
+    || log_warn "It's a ${CURRENT_TYPE}, while config/${ENVIRONMENT}.env says ${INSTANCE_TYPE}: this script doesn't resize. Terminate it and run ./deploy.sh ${ENVIRONMENT} again, or resize it by hand while it's stopped."
+  if [[ "$STATE" == stop* ]]; then
+    log_info "It's ${STATE}: starting it (it gets a new public IP)..."
+    aws ec2 wait instance-stopped --instance-ids "$INSTANCE_ID"
+    aws ec2 start-instances --instance-ids "$INSTANCE_ID" >/dev/null
+  fi
 else
   # AMI IDs are region-specific and change every time Canonical ships a
   # patched image — hardcoding one would silently rot. Instead this
@@ -80,9 +89,9 @@ else
     --tag-specifications "$(tag_spec instance "$INSTANCE_NAME")" \
     --query 'Instances[0].InstanceId' --output text)"
 
-  log_info "Waiting for instance ${INSTANCE_ID} to reach 'running' state..."
-  aws ec2 wait instance-running --instance-ids "$INSTANCE_ID"
 fi
+log_info "Waiting for instance ${INSTANCE_ID} to reach 'running' state..."
+aws ec2 wait instance-running --instance-ids "$INSTANCE_ID"
 
 put_output "$ENVIRONMENT" "backend/instance-id" "$INSTANCE_ID"
 
@@ -91,10 +100,8 @@ put_output "$ENVIRONMENT" "backend/instance-id" "$INSTANCE_ID"
 # what MongoDB Atlas's Network Access list needs to allow. It's captured
 # here so status.sh and the README can surface it without a separate
 # manual `describe-instances` call. It stays the same for the life of a
-# running instance (a plain reboot or `systemctl restart` never changes
-# it) but WOULD change if this instance were ever terminated and
-# relaunched — re-run this script's output check (or ./status.sh) and
-# update Atlas's allow-list if that ever happens.
+# running instance (a reboot keeps it), but stopping and starting it, or
+# replacing it, gives a new one: update Atlas's allow-list then.
 INSTANCE_PUBLIC_IP="$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" \
   --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
 put_output "$ENVIRONMENT" "backend/instance-public-ip" "$INSTANCE_PUBLIC_IP"
@@ -109,4 +116,4 @@ log_info "  (then, on the instance) cat /var/log/order-pool-bootstrap.log"
 log_info ""
 log_info "Docker is installed and running, but there is no backend container on the"
 log_info "instance until deploy-backend.sh pulls the image and starts it."
-log_info "Next (Phase 3): backend/02-target-group.sh and backend/03-alb.sh."
+log_info "Next: backend/05-ecr-repository.sh"

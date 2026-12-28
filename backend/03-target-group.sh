@@ -18,30 +18,28 @@ TG_NAME="${PROJECT}-${ENVIRONMENT}-backend-tg"
 # while the app's MongoDB connection is up, so a target that can't reach
 # its database stops getting traffic. (`/ping` only says the process is
 # alive: it would pass with no database.)
-HEALTH_CHECK_PATH=/ready
+HEALTH_CHECK=(--health-check-protocol HTTP --health-check-path /ready
+  --health-check-interval-seconds 15 --health-check-timeout-seconds 5
+  --healthy-threshold-count 2 --unhealthy-threshold-count 3)
 log_info "Checking for an existing target group ${TG_NAME}..."
 TG_ARN="$(aws elbv2 describe-target-groups --names "$TG_NAME" \
   --query 'TargetGroups[0].TargetGroupArn' --output text 2>/dev/null || true)"
 
 if [[ -n "$TG_ARN" && "$TG_ARN" != "None" ]]; then
   log_info "Found existing target group: ${TG_ARN} — reusing it."
-  # An older group may still check /ping: setting the path is idempotent.
-  aws elbv2 modify-target-group --target-group-arn "$TG_ARN" \
-    --health-check-path "$HEALTH_CHECK_PATH" >/dev/null
+  CURRENT_PORT="$(aws elbv2 describe-target-groups --target-group-arns "$TG_ARN" --query 'TargetGroups[0].Port' --output text)"
+  [[ "$CURRENT_PORT" == "$BACKEND_PORT" ]] \
+    || die "It sends to port ${CURRENT_PORT}, while BACKEND_PORT is ${BACKEND_PORT}, and AWS can't change that. Put BACKEND_PORT back, or destroy and rebuild the environment."
+  aws elbv2 modify-target-group --target-group-arn "$TG_ARN" "${HEALTH_CHECK[@]}" >/dev/null
 else
-  log_info "Creating target group ${TG_NAME} (HTTP:${BACKEND_PORT}, health check ${HEALTH_CHECK_PATH})..."
+  log_info "Creating target group ${TG_NAME} (HTTP:${BACKEND_PORT}, health check /ready)..."
   TG_ARN="$(aws elbv2 create-target-group \
     --name "$TG_NAME" \
     --protocol HTTP \
     --port "$BACKEND_PORT" \
     --vpc-id "$VPC_ID" \
     --target-type instance \
-    --health-check-protocol HTTP \
-    --health-check-path "$HEALTH_CHECK_PATH" \
-    --health-check-interval-seconds 15 \
-    --health-check-timeout-seconds 5 \
-    --healthy-threshold-count 2 \
-    --unhealthy-threshold-count 3 \
+    "${HEALTH_CHECK[@]}" \
     --tags "Key=Project,Value=${PROJECT}" "Key=Environment,Value=${ENVIRONMENT}" "Key=ManagedBy,Value=${TAG_MANAGED_BY}" \
     --query 'TargetGroups[0].TargetGroupArn' --output text)"
 fi

@@ -26,26 +26,25 @@ if aws ecr describe-repositories --repository-names "$REPOSITORY_NAME" >/dev/nul
   log_info "Repository ${REPOSITORY_NAME} already exists — reusing it."
 else
   log_info "Creating ECR repository ${REPOSITORY_NAME}..."
-  # --image-tag-mutability IMMUTABLE: once `:<git-sha>` is pushed, no
-  #   later push can silently replace what that tag points at. A tag then
-  #   always means one exact build, which is what makes "roll back to the
-  #   previous tag" trustworthy. (CI skips the push when the tag already
-  #   exists — a re-run of the same commit redeploys the same image.)
-  # scanOnPush=true: ECR's basic vulnerability scan (free) runs on every
-  #   push; results show under the image in the console or via
-  #   `aws ecr describe-image-scan-findings`. Informational only — it
-  #   never blocks a deploy.
   # AES256: images are encrypted at rest with an S3-managed key — ECR's
-  #   default, stated explicitly. KMS would add a key to manage for no
-  #   gain at this stage.
+  #   default, stated explicitly (it can't be changed later).
   aws ecr create-repository \
     --repository-name "$REPOSITORY_NAME" \
-    --image-tag-mutability IMMUTABLE \
-    --image-scanning-configuration scanOnPush=true \
     --encryption-configuration encryptionType=AES256 \
     --tags "Key=Project,Value=${PROJECT}" "Key=Environment,Value=${ENVIRONMENT}" "Key=ManagedBy,Value=${TAG_MANAGED_BY}" \
     >/dev/null
 fi
+
+# IMMUTABLE: once `:<git-sha>` is pushed, no later push can silently replace
+# what that tag points at. A tag then always means one exact build, which is
+# what makes "roll back to the previous tag" trustworthy. (CI skips the push
+# when the tag already exists — a re-run of the same commit redeploys the
+# same image.)
+aws ecr put-image-tag-mutability --repository-name "$REPOSITORY_NAME" --image-tag-mutability IMMUTABLE >/dev/null
+# ECR's basic vulnerability scan (free) of every push; results show under the
+# image in the console. Informational only — it never blocks a deploy.
+aws ecr put-image-scanning-configuration --repository-name "$REPOSITORY_NAME" \
+  --image-scanning-configuration scanOnPush=true >/dev/null
 
 # Cost/hygiene: ECR charges for storage (~$0.10/GB-month), and every
 # push adds an image.

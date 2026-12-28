@@ -3,24 +3,30 @@ aws[-] sts get-caller-identity --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ec2 describe-vpcs --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev --query 'Vpcs[0].VpcId' --output text
+aws[eu-north-1] ec2 modify-vpc-attribute --vpc-id vpc-0fake --enable-dns-support Value=true
+aws[eu-north-1] ec2 modify-vpc-attribute --vpc-id vpc-0fake --enable-dns-hostnames Value=true
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/vpc-id --type String --value vpc-0fake --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ec2 describe-availability-zones --filters Name=region-name,Values=eu-north-1 Name=zone-type,Values=availability-zone --query 'AvailabilityZones[].ZoneName' --output text
 aws[eu-north-1] ec2 describe-subnets --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-public-1 --query 'Subnets[0].SubnetId' --output text
+aws[eu-north-1] ec2 modify-subnet-attribute --subnet-id subnet-0fake --map-public-ip-on-launch
 aws[eu-north-1] ec2 describe-subnets --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-public-2 --query 'Subnets[0].SubnetId' --output text
+aws[eu-north-1] ec2 modify-subnet-attribute --subnet-id subnet-0fake --map-public-ip-on-launch
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-subnet-1-id --type String --value subnet-0fake --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-subnet-2-id --type String --value subnet-0fake --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/az-1 --type String --value eu-north-1a --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/az-2 --type String --value eu-north-1b --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
-aws[eu-north-1] ec2 describe-internet-gateways --filters Name=attachment.vpc-id,Values=vpc-0fake --query 'InternetGateways[0].InternetGatewayId' --output text
+aws[eu-north-1] ec2 describe-internet-gateways --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-igw --query 'InternetGateways[0].InternetGatewayId' --output text
+aws[eu-north-1] ec2 describe-internet-gateways --internet-gateway-ids igw-0fake --query 'length(InternetGateways[0].Attachments[?VpcId=='vpc-0fake'])' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/igw-id --type String --value igw-0fake --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ec2 describe-route-tables --filters Name=tag:Name,Values=order-pool-dev-public-rt Name=vpc-id,Values=vpc-0fake --query 'RouteTables[0].RouteTableId' --output text
 aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Routes[?DestinationCidrBlock=='0.0.0.0/0'])' --output text
+aws[eu-north-1] ec2 replace-route --route-table-id rtb-0fake --destination-cidr-block 0.0.0.0/0 --gateway-id igw-0fake
 aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Associations[?SubnetId=='subnet-0fake'])' --output text
 aws[eu-north-1] ec2 describe-route-tables --route-table-ids rtb-0fake --query 'length(RouteTables[0].Associations[?SubnetId=='subnet-0fake'])' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/network/public-route-table-id --type String --value rtb-0fake --overwrite --output json
@@ -48,20 +54,26 @@ aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] sts get-caller-identity --query Account --output text
 aws[eu-north-1] iam get-role --role-name order-pool-dev-ec2-role
+aws[eu-north-1] iam update-assume-role-policy --role-name order-pool-dev-ec2-role --policy-document '{ "Version": "2012-10-17", "Statement": [ { "Effect": "Allow", "Principal": { "Service": "ec2.amazonaws.com" }, "Action": "sts:AssumeRole" } ] }'
 aws[eu-north-1] iam attach-role-policy --role-name order-pool-dev-ec2-role --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
 aws[eu-north-1] iam put-role-policy --role-name order-pool-dev-ec2-role --policy-name order-pool-dev-ec2-policy --policy-document '{ "Version": "2012-10-17", "Statement": [ { "Sid": "ReadOwnParameters", "Effect": "Allow", "Action": [ "ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath" ], "Resource": "arn:aws:ssm:eu-north-1:111122223333:parameter/order-pool/dev/backend/*" }, { "Sid": "ReadNoOtherParameters", "Effect": "Deny", "Action": [ "ssm:GetParameter*" ], "NotResource": "arn:aws:ssm:eu-north-1:111122223333:parameter/order-pool/dev/backend/*" }, { "Sid": "GetRegistryLoginToken", "Effect": "Allow", "Action": [ "ecr:GetAuthorizationToken" ], "Resource": "*" }, { "Sid": "PullOwnImages", "Effect": "Allow", "Action": [ "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability" ], "Resource": "arn:aws:ecr:eu-north-1:111122223333:repository/order-pool-dev-backend" }, { "Sid": "WriteOwnLogs", "Effect": "Allow", "Action": [ "logs:CreateLogStream", "logs:PutLogEvents" ], "Resource": "arn:aws:logs:eu-north-1:111122223333:log-group:/order-pool/dev/backend:*" } ] }'
 aws[eu-north-1] iam get-instance-profile --instance-profile-name order-pool-dev-ec2-profile
+aws[eu-north-1] iam get-instance-profile --instance-profile-name order-pool-dev-ec2-profile --query 'length(InstanceProfile.Roles[?RoleName=='order-pool-dev-ec2-role'])' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/iam/ec2-role-name --type String --value order-pool-dev-ec2-role --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/iam/ec2-instance-profile-name --type String --value order-pool-dev-ec2-profile --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ec2 describe-instances --filters Name=tag:Project,Values=order-pool Name=tag:Environment,Values=dev Name=tag:Name,Values=order-pool-dev-backend Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[0].Instances[0].InstanceId' --output text
+aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].[InstanceType,State.Name]' --output text
+aws[eu-north-1] ec2 wait instance-running --instance-ids i-0fake
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/instance-id --type String --value i-0fake --overwrite --output json
 aws[eu-north-1] ec2 describe-instances --instance-ids i-0fake --query 'Reservations[0].Instances[0].PublicIpAddress' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/instance-public-ip --type String --value 203.0.113.10 --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] ecr describe-repositories --repository-names order-pool-dev-backend
+aws[eu-north-1] ecr put-image-tag-mutability --repository-name order-pool-dev-backend --image-tag-mutability IMMUTABLE
+aws[eu-north-1] ecr put-image-scanning-configuration --repository-name order-pool-dev-backend --image-scanning-configuration scanOnPush=true
 aws[eu-north-1] ecr put-lifecycle-policy --repository-name order-pool-dev-backend --lifecycle-policy-text '{ "rules": [ { "rulePriority": 1, "description": "Expire untagged images after 1 day", "selection": { "tagStatus": "untagged", "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 1 }, "action": { "type": "expire" } }, { "rulePriority": 2, "description": "Keep only the 5 most recent images", "selection": { "tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 5 }, "action": { "type": "expire" } } ] }'
 aws[eu-north-1] ecr describe-repositories --repository-names order-pool-dev-backend --query 'repositories[0].repositoryUri' --output text
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/ecr-repository-name --type String --value order-pool-dev-backend --overwrite --output json
@@ -92,14 +104,17 @@ aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/dns-tls/backend-c
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] elbv2 describe-target-groups --names order-pool-dev-backend-tg --query 'TargetGroups[0].TargetGroupArn' --output text
-aws[eu-north-1] elbv2 modify-target-group --target-group-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --health-check-path /ready
+aws[eu-north-1] elbv2 describe-target-groups --target-group-arns arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --query 'TargetGroups[0].Port' --output text
+aws[eu-north-1] elbv2 modify-target-group --target-group-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --health-check-protocol HTTP --health-check-path /ready --health-check-interval-seconds 15 --health-check-timeout-seconds 5 --healthy-threshold-count 2 --unhealthy-threshold-count 3
 aws[eu-north-1] elbv2 register-targets --target-group-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --targets Id=i-0fake
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/target-group-arn --type String --value arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] elbv2 describe-load-balancers --names order-pool-dev-backend-alb --query 'LoadBalancers[0].LoadBalancerArn' --output text
+aws[eu-north-1] elbv2 wait load-balancer-available --load-balancer-arns arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b
 aws[eu-north-1] elbv2 describe-load-balancers --load-balancer-arns arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --query 'LoadBalancers[0].DNSName' --output text
-aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --query 'length(Listeners[?Port==`443`])' --output text
+aws[eu-north-1] elbv2 describe-listeners --load-balancer-arn arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --query 'Listeners[?Port==`443`].ListenerArn | [0]' --output text
+aws[eu-north-1] elbv2 modify-listener --listener-arn arn:listener/fake --protocol HTTPS --port 443 --certificates CertificateArn=arn:aws:acm:fake:certificate/fake --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 --default-actions Type=forward,TargetGroupArn=arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-arn --type String --value arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b --overwrite --output json
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/backend/alb-dns-name --type String --value alb.fake.amazonaws.com --overwrite --output json
 aws[eu-north-1] sts get-caller-identity
@@ -129,6 +144,7 @@ aws[eu-north-1] cloudwatch put-metric-alarm --alarm-name order-pool-dev-reconcil
 aws[eu-north-1] sts get-caller-identity
 aws[eu-north-1] sts get-caller-identity --output json
 aws[eu-north-1] s3api head-bucket --bucket order-pool-dev-frontend
+aws[eu-north-1] s3api put-bucket-tagging --bucket order-pool-dev-frontend --tagging 'TagSet=[{Key=Project,Value=order-pool},{Key=Environment,Value=dev},{Key=ManagedBy,Value=bash}]'
 aws[eu-north-1] s3api put-public-access-block --bucket order-pool-dev-frontend --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws[eu-north-1] s3api put-bucket-encryption --bucket order-pool-dev-frontend --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 aws[eu-north-1] ssm put-parameter --name /order-pool/dev/state/frontend/bucket-name --type String --value order-pool-dev-frontend --overwrite --output json

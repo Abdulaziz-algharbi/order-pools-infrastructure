@@ -42,7 +42,8 @@ if [[ "$ROUTE_EXISTS" == "0" ]]; then
   log_info "Adding 0.0.0.0/0 -> ${IGW_ID} route..."
   aws ec2 create-route --route-table-id "$ROUTE_TABLE_ID" --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID" >/dev/null
 else
-  log_info "Default route already present — skipping."
+  # Pointed at our gateway again, in case it was replaced.
+  aws ec2 replace-route --route-table-id "$ROUTE_TABLE_ID" --destination-cidr-block 0.0.0.0/0 --gateway-id "$IGW_ID"
 fi
 
 # Associating BOTH subnets with the same route table is what makes both

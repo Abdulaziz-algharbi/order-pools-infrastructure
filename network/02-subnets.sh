@@ -48,26 +48,23 @@ create_or_reuse_subnet() {
   local index="$1" cidr="$2" az="$3"
   local name="${PROJECT}-${ENVIRONMENT}-public-${index}"
 
-  local existing
-  # shellcheck disable=SC2046
-  existing="$(aws ec2 describe-subnets \
-    --filters $(tag_filters) "Name=tag:Name,Values=${name}" \
-    --query 'Subnets[0].SubnetId' --output text 2>/dev/null || true)"
-
-  if [[ -n "$existing" && "$existing" != "None" ]]; then
-    log_info "Subnet '${name}' already exists: ${existing} — reusing." >&2
-    echo "$existing"
-    return
-  fi
-
-  log_info "Creating subnet '${name}' (${cidr}) in ${az}..." >&2
   local subnet_id
-  subnet_id="$(aws ec2 create-subnet \
-    --vpc-id "$VPC_ID" \
-    --cidr-block "$cidr" \
-    --availability-zone "$az" \
-    --tag-specifications "$(tag_spec subnet "$name")" \
-    --query 'Subnet.SubnetId' --output text)" || return 1
+  # shellcheck disable=SC2046
+  subnet_id="$(aws ec2 describe-subnets \
+    --filters $(tag_filters) "Name=tag:Name,Values=${name}" \
+    --query 'Subnets[0].SubnetId' --output text)" || return 1
+
+  if [[ -n "$subnet_id" && "$subnet_id" != "None" ]]; then
+    log_info "Subnet '${name}' already exists: ${subnet_id} — reusing." >&2
+  else
+    log_info "Creating subnet '${name}' (${cidr}) in ${az}..." >&2
+    subnet_id="$(aws ec2 create-subnet \
+      --vpc-id "$VPC_ID" \
+      --cidr-block "$cidr" \
+      --availability-zone "$az" \
+      --tag-specifications "$(tag_spec subnet "$name")" \
+      --query 'Subnet.SubnetId' --output text)" || return 1
+  fi
 
   # This is the other half of "public": a subnet only behaves as public
   # once (a) its route table sends 0.0.0.0/0 to an Internet Gateway

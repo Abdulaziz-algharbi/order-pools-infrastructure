@@ -28,11 +28,12 @@ elif grep -q "404" "$HEAD_ERR_FILE" 2>/dev/null; then
     aws s3api create-bucket --bucket "$BUCKET_NAME" \
       --create-bucket-configuration "LocationConstraint=${AWS_REGION}" >/dev/null
   fi
-  aws s3api put-bucket-tagging --bucket "$BUCKET_NAME" --tagging \
-    "TagSet=[{Key=Project,Value=${PROJECT}},{Key=Environment,Value=${ENVIRONMENT}},{Key=ManagedBy,Value=${TAG_MANAGED_BY}}]"
 else
   die "Bucket name '${BUCKET_NAME}' exists but isn't accessible with this AWS account — S3 names are global, so it's likely taken by a different account. Adjust the naming convention in this script and retry."
 fi
+
+aws s3api put-bucket-tagging --bucket "$BUCKET_NAME" --tagging \
+  "TagSet=[{Key=Project,Value=${PROJECT}},{Key=Environment,Value=${ENVIRONMENT}},{Key=ManagedBy,Value=${TAG_MANAGED_BY}}]"
 
 log_info "Blocking all public access (CloudFront reads this bucket via OAC, not a public bucket policy)..."
 aws s3api put-public-access-block --bucket "$BUCKET_NAME" --public-access-block-configuration \

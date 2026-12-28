@@ -31,28 +31,27 @@ else
     --security-groups "$ALB_SG_ID" \
     --tags "Key=Project,Value=${PROJECT}" "Key=Environment,Value=${ENVIRONMENT}" "Key=ManagedBy,Value=${TAG_MANAGED_BY}" \
     --query 'LoadBalancers[0].LoadBalancerArn' --output text)"
-
-  log_info "Waiting for the ALB to become active..."
-  aws elbv2 wait load-balancer-available --load-balancer-arns "$ALB_ARN"
 fi
+log_info "Waiting for the ALB to become active..."
+aws elbv2 wait load-balancer-available --load-balancer-arns "$ALB_ARN"
 
 ALB_DNS_NAME="$(aws elbv2 describe-load-balancers --load-balancer-arns "$ALB_ARN" --query 'LoadBalancers[0].DNSName' --output text)"
 
-HTTPS_LISTENER_EXISTS="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
-  --query "length(Listeners[?Port==\`443\`])" --output text)"
-if [[ "$HTTPS_LISTENER_EXISTS" == "0" ]]; then
-  log_info "Creating HTTPS:443 listener (forwards to the target group)..."
-  # ELBSecurityPolicy-TLS13-1-2-2021-06 is AWS's current recommended
-  # policy: supports TLS 1.3 while still allowing TLS 1.2 for older
-  # clients, and excludes older/weaker ciphers by default.
-  aws elbv2 create-listener \
-    --load-balancer-arn "$ALB_ARN" \
-    --protocol HTTPS --port 443 \
-    --certificates "CertificateArn=${CERT_ARN}" \
-    --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 \
-    --default-actions "Type=forward,TargetGroupArn=${TG_ARN}" >/dev/null
+# ELBSecurityPolicy-TLS13-1-2-2021-06: TLS 1.3 and 1.2, without the older,
+# weaker ciphers.
+LISTENER=(--protocol HTTPS --port 443
+  --certificates "CertificateArn=${CERT_ARN}"
+  --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06
+  --default-actions "Type=forward,TargetGroupArn=${TG_ARN}")
+LISTENER_ARN="$(aws elbv2 describe-listeners --load-balancer-arn "$ALB_ARN" \
+  --query "Listeners[?Port==\`443\`].ListenerArn | [0]" --output text)"
+if [[ -z "$LISTENER_ARN" || "$LISTENER_ARN" == "None" ]]; then
+  log_info "Creating the HTTPS:443 listener (forwards to the target group)..."
+  aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" "${LISTENER[@]}" >/dev/null
 else
-  log_info "HTTPS:443 listener already exists — skipping."
+  # Also when the certificate or the target group was replaced.
+  log_info "Applying the HTTPS:443 listener's settings..."
+  aws elbv2 modify-listener --listener-arn "$LISTENER_ARN" "${LISTENER[@]}" >/dev/null
 fi
 
 # No listener on 80: CloudFront sends http:// visitors to https://.

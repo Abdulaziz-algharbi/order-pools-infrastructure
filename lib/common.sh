@@ -48,8 +48,7 @@ require_cmd() {
   done
 }
 
-# confirm PROMPT — used before anything destructive (destroy.sh, Phase
-# 5). Requires the literal word "yes", not just Enter or "y", so a stray
+# confirm PROMPT — used before anything destructive. Requires the literal word "yes", not just Enter or "y", so a stray
 # keypress can never confirm a deletion.
 confirm() {
   local prompt="$1" reply

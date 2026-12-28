@@ -23,6 +23,12 @@ ensure_distribution() {
   id="$(aws cloudfront list-distributions \
     --query "DistributionList.Items[?Aliases.Items && contains(Aliases.Items, '${domain}')].Id | [0]" --output text)"
   if [[ -z "$id" || "$id" == "None" ]]; then
+    # Otherwise a changed domain name would leave the old one running, where
+    # destroy.sh can't find it any more.
+    current="$(get_output "$ENVIRONMENT" "${part}/distribution-id")"
+    if distribution_exists "$current"; then
+      die "Distribution ${current} serves another domain than ${domain}. To change a domain name, run ./destroy.sh ${ENVIRONMENT} with the old name first."
+    fi
     log_info "Creating the distribution for ${domain}..."
     id="$(aws cloudfront create-distribution \
       --distribution-config "$(jq --arg ref "${domain}-$(date -u +%s)" '. + {CallerReference: $ref}' <<<"$settings")" \

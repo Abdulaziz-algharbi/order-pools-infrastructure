@@ -25,6 +25,12 @@ done
 for f in $(git ls-files -co --exclude-standard '*.sh' 'test/offline/bin/*' | grep -vE '^lib/|helpers.sh$'); do
   [[ ! -f "$f" || -x "$f" ]] || problem "not executable: $f"
 done
+# "Next: run that script" misleads once the file is renamed: every script
+# a script or the README names by its folder must exist.
+while IFS=: read -r f name; do
+  [[ -f "$name" ]] || problem "${f} names ${name}, which doesn't exist"
+done < <(git ls-files -co --exclude-standard 'README.md' '*.sh' '*.sh.tmpl' '*.yml' 'config/*.env' 'config/*.example' | grep -v '^test/offline/' \
+  | while read -r f; do [[ -f "$f" ]] && grep -oE '\b(backend|billing|config|dns-tls|email|frontend|iam|lib|network|security|test)/[a-z0-9-][a-z0-9./-]*\.(sh|sh\.tmpl|env|env\.example)\b' "$f" | sort -u | grep -vE '\.(local|secrets)\.env$|^config/prod|/\.env$' | sed "s|^|${f}:|"; done)
 shellcheck --severity=warning "${scripts[@]}" || problem "shellcheck"
 if command -v actionlint >/dev/null; then
   # actionlint 1.7.12 doesn't know job.workflow_repository/_sha yet (GitHub

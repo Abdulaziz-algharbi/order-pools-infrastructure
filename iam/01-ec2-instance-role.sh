@@ -29,23 +29,24 @@ LOG_GROUP_NAME="/${PROJECT}/${ENVIRONMENT}/backend"
 # instance: the instance calls AWS APIs using short-lived credentials
 # that IAM rotates automatically, never a static key/secret pair.
 
+# The trust policy says WHO can assume this role: only the EC2 service
+# itself, and only when an instance is launched with this role
+# attached. This is what stops the role from being assumable by, say,
+# a Lambda function or a principal in a different AWS account.
+TRUST_POLICY=$(jq -n '{
+  Version: "2012-10-17",
+  Statement: [{
+    Effect: "Allow",
+    Principal: { Service: "ec2.amazonaws.com" },
+    Action: "sts:AssumeRole"
+  }]
+}')
 log_info "Checking for existing IAM role ${ROLE_NAME}..."
 if aws iam get-role --role-name "$ROLE_NAME" >/dev/null 2>&1; then
-  log_info "Role ${ROLE_NAME} already exists — reusing."
+  log_info "Role ${ROLE_NAME} already exists — reusing it."
+  aws iam update-assume-role-policy --role-name "$ROLE_NAME" --policy-document "$TRUST_POLICY"
 else
   log_info "Creating IAM role ${ROLE_NAME}..."
-  # The trust policy says WHO can assume this role: only the EC2 service
-  # itself, and only when an instance is launched with this role
-  # attached. This is what stops the role from being assumable by, say,
-  # a Lambda function or a principal in a different AWS account.
-  TRUST_POLICY=$(jq -n '{
-    Version: "2012-10-17",
-    Statement: [{
-      Effect: "Allow",
-      Principal: { Service: "ec2.amazonaws.com" },
-      Action: "sts:AssumeRole"
-    }]
-  }')
   aws iam create-role \
     --role-name "$ROLE_NAME" \
     --assume-role-policy-document "$TRUST_POLICY" \
@@ -136,11 +137,19 @@ aws iam put-role-policy \
   --policy-document "$CUSTOM_POLICY_DOCUMENT"
 
 log_info "Checking for existing instance profile ${PROFILE_NAME}..."
+# A profile without its role gives the instance no permissions at all, so
+# one that a stopped run left empty gets it now. (Not looked up right after
+# creating it: AWS may not know it yet for a few seconds.)
 if aws iam get-instance-profile --instance-profile-name "$PROFILE_NAME" >/dev/null 2>&1; then
-  log_info "Instance profile ${PROFILE_NAME} already exists — reusing."
+  log_info "Instance profile ${PROFILE_NAME} already exists — reusing it."
+  HAS_ROLE="$(aws iam get-instance-profile --instance-profile-name "$PROFILE_NAME" \
+    --query "length(InstanceProfile.Roles[?RoleName=='${ROLE_NAME}'])" --output text)"
 else
   log_info "Creating instance profile ${PROFILE_NAME}..."
   aws iam create-instance-profile --instance-profile-name "$PROFILE_NAME" >/dev/null
+  HAS_ROLE=0
+fi
+if [[ "$HAS_ROLE" == "0" ]]; then
   aws iam add-role-to-instance-profile --instance-profile-name "$PROFILE_NAME" --role-name "$ROLE_NAME"
   # IAM is eventually consistent — a freshly created instance profile
   # can take several seconds to become usable by `run-instances`. This

@@ -126,7 +126,7 @@ case "$CALL" in
   "ec2 describe-availability-zones") printf 'eu-north-1a\teu-north-1b\teu-north-1c\n' ;;
   "ec2 describe-subnets") found subnet-0fake ;;
   "ec2 create-subnet") echo "subnet-$(opt --cidr-block | tr -d './')" ;;
-  "ec2 describe-internet-gateways") found igw-0fake ;;
+  "ec2 describe-internet-gateways") if [[ "$QUERY" == length* ]]; then count; else found igw-0fake; fi ;;
   "ec2 create-internet-gateway") echo igw-0fake ;;
   "ec2 describe-route-tables")
     case "$QUERY" in
@@ -149,6 +149,7 @@ case "$CALL" in
   "ec2 describe-instances")
     case "$QUERY" in
       *PublicIpAddress) echo 203.0.113.10 ;;
+      *InstanceType*) printf 't3.small\trunning\n' ;;
       *State.Name) found running ;;
       *) found i-0fake ;;
     esac ;;
@@ -157,7 +158,8 @@ case "$CALL" in
   "ec2 describe-volumes" | "ec2 describe-addresses" | "resourcegroupstaggingapi get-resources") echo "" ;;
 
   # --- load balancer ---
-  "elbv2 describe-target-groups") found arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a ;;
+  "elbv2 describe-target-groups") if [[ "$QUERY" == *Port ]]; then echo 8000; exit 0; fi
+    found arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a ;;
   "elbv2 create-target-group") echo arn:aws:elasticloadbalancing:eu-north-1:111122223333:targetgroup/order-pool-dev-tg/1a ;;
   "elbv2 describe-target-health") echo healthy ;;
   "elbv2 describe-load-balancers")
@@ -166,7 +168,7 @@ case "$CALL" in
       *) found arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b ;;
     esac ;;
   "elbv2 create-load-balancer") echo arn:aws:elasticloadbalancing:eu-north-1:111122223333:loadbalancer/app/order-pool-dev-alb/2b ;;
-  "elbv2 describe-listeners") count ;;
+  "elbv2 describe-listeners") found arn:listener/fake ;;
 
   # --- images and logs ---
   "ecr describe-repositories")
@@ -177,7 +179,8 @@ case "$CALL" in
   "logs describe-log-groups") count ;;
 
   # --- IAM ---
-  "iam get-role" | "iam get-instance-profile" | "iam get-user" | "iam get-group") exists ;;
+  "iam get-instance-profile") if [[ "$QUERY" == length* ]]; then count; else exists; fi ;;
+  "iam get-role" | "iam get-user" | "iam get-group") exists ;;
   "iam list-open-id-connect-providers") count ;;
   "iam get-role-policy") exists ;;
   "iam list-attached-role-policies") printf 'arn:aws:iam::aws:policy/AmazonS3FullAccess\tarn:aws:iam::aws:policy/AmazonSSMFullAccess\n' ;;
@@ -242,9 +245,10 @@ case "$CALL" in
   # --- changes whose answer no script reads ---
   *" wait" \
   | "ec2 modify-"* | "ec2 attach-"* | "ec2 detach-"* | "ec2 create-route" | "ec2 associate-route-table" \
+  | "ec2 replace-route" | "ec2 start-instances" \
   | "ec2 disassociate-route-table" | "ec2 authorize-"* | "ec2 revoke-"* | "ec2 terminate-instances" | "ec2 delete-"* \
-  | "elbv2 modify-target-group" | "elbv2 register-targets" | "elbv2 create-listener" | "elbv2 delete-"* \
-  | "ecr create-repository" | "ecr put-lifecycle-policy" | "ecr delete-repository" \
+  | "elbv2 modify-target-group" | "elbv2 register-targets" | "elbv2 create-listener" | "elbv2 modify-listener" | "elbv2 delete-"* \
+  | "ecr create-repository" | "ecr put-"* | "ecr delete-repository" \
   | "logs create-log-group" | "logs put-retention-policy" | "logs delete-log-group" \
   | "iam create-role" | "iam create-instance-profile" | "iam create-user" | "iam create-group" | "iam create-open-id-connect-provider" \
   | "iam put-"* | "iam attach-"* | "iam detach-"* | "iam add-"* | "iam remove-"* | "iam update-"* | "iam delete-"* \
