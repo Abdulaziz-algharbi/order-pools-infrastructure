@@ -123,7 +123,7 @@ Not yet configured. `config/prod.env.example` is a placeholder — copy it to `c
 
 `frontend/deploy-frontend.sh`:
 1. Builds `order-pools-app` with `VITE_API_BASE_URL` **exported as a shell env var** (`https://<api-domain>/api/v1`) rather than baked into the committed `.env.production` — Vite's documented precedence rule is that an already-set process env var overrides a `.env` file value, so `dev` and `prod` builds can target different API domains without editing a tracked file.
-2. Syncs the build to S3 in two passes: everything except `index.html` gets `Cache-Control: public,max-age=31536000,immutable` (safe, because Vite's hashed filenames change on every code change); `index.html` itself gets `no-cache` (it must always be revalidated, since it's what references those hashed filenames — caching it would let a browser serve a stale `index.html` pointing at JS/CSS chunks the same deploy's `--delete` just removed).
+2. Uploads the new files next to the old ones, then `index.html`, clears CloudFront's copy, and only then removes the files of older builds: whichever `index.html` a visitor holds, the files it names exist. `assets/` (a content hash in every name) is cached forever, `index.html` never, the rest for an hour.
 3. Invalidates `/*` on the distribution. This is effectively free — CloudFront bills per invalidation *path string*, not per object, so a full-site invalidation counts as 1 against the 1,000/month free tier.
 
 CloudFront's `CustomErrorResponses` rewrite both 403 and 404 to `/index.html` with a 200 — required for React Router: a deep link like `/retailer/pools` isn't a real S3 object, so without this rewrite a refresh or shared link would show a raw error page instead of letting the client-side router take over.
@@ -140,7 +140,8 @@ The backend ships as a **Docker image** built from `order-pools-backend/Dockerfi
 3. Sends `deploy-remote.sh.tmpl` to the instance via SSM (`lib/ssm.sh`, which polls for up to 10 minutes). On the instance, that script:
    - logs in to ECR with the instance role and pulls the image;
    - writes `/opt/order-pool-backend/shared/.env` from SSM Parameter Store;
-   - seeds the admins in a throwaway container of the new image;
+   - builds the missing database indexes, in a throwaway container of the new image. If one can't be built (a unique one over duplicates, or one whose options changed: drop the old one by hand first) the deploy stops and the running release stays. Indexes built before that stay too, so a new unique or expiring one must also suit the previous release. The app itself builds none when deployed (`APP_MODE` other than `DEV`), so after dropping the database, deploy again;
+   - seeds the admins the same way;
    - writes `/opt/order-pool-backend/compose.yml` and runs `docker compose up -d`, which replaces the running container;
    - checks `/ready` (200 only once MongoDB is connected) locally for up to ~90s and records the tag in `/opt/order-pool-backend/deployed-tags`;
    - prunes old images, keeping the 3 most recently deployed.
@@ -176,8 +177,8 @@ order-pool-<env>-backend-deploy    -> scoped to the backend's ECR repository (pu
 
 **Deploy workflows**, one per app repo (deliberately none in `order-pools-infrastructure` itself, whose `ci.yml` only runs the offline tests):
 
-- `order-pools-backend/.github/workflows/deploy.yml` — runs the unit tests (Jest), builds the Docker image, runs the whole API suite against that image (with a MongoDB replica set started from the repo's `docker-compose.yml`), pushes it to ECR as `:<commit SHA>`, then calls a **reusable workflow** defined in `order-pools-infrastructure/.github/workflows/deploy-backend.yml` with that tag to do the actual render/SSM-send/poll mechanics.
-- `order-pools-app/.github/workflows/deploy.yml` — fully self-contained: a `test` job (lint, Vitest, build), then a `deploy` job: build (with `VITE_API_BASE_URL` injected the same way `deploy-frontend.sh` does), `s3 sync` (two-pass cache headers), CloudFront invalidation, no cross-repo call.
+- `order-pools-backend/.github/workflows/deploy.yml` — runs the unit tests (Jest), builds the Docker image, runs the whole API suite against that image (with a MongoDB replica set started from the repo's `docker-compose.yml`), pushes it to ECR as `:<commit SHA>`, then calls a **reusable workflow** defined in `order-pools-infrastructure/.github/workflows/deploy-backend.yml` with that tag to do the actual render/SSM-send/poll mechanics. It's called at a tag (`@deploy-v1`), so a push to this repo never changes how the backend deploys: tag the new version (`deploy-v2`), push the tag, then change that line in the backend.
+- `order-pools-app/.github/workflows/deploy.yml` — fully self-contained: a `test` job (lint, Vitest, build), then a `deploy` job: build (with `VITE_API_BASE_URL` injected the same way `deploy-frontend.sh` does), `s3 sync` (the same upload order), CloudFront invalidation, no cross-repo call.
 
 **Only deploying while the environment is up.** Dev is destroyed whenever it isn't in use, so both workflows test a push regardless (of several waiting in the queue, only the newest), then check SSM for the environment's state parameters (`/order-pool/<env>/state/backend/*`, `.../state/frontend/*` — `deploy.sh` writes them, `destroy.sh` deletes them) before pushing or deploying anything. All there: deploy. None there: skip the deploy with a warning ("tested but NOT deployed"), and the run still passes. Only some there: fail, since that's a half-built or half-destroyed environment (check `./status.sh`). Those parameters are the flag — there's no separate "is it up" variable to keep in sync with reality. The check works with the environment gone because `destroy.sh` keeps the GitHub OIDC roles. Once the environment is rebuilt, `deploy-apps.sh` (run by `deploy.sh`) deploys what was skipped — see [Dev deployment](#5-dev-deployment).
 

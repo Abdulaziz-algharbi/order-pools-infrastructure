@@ -99,7 +99,7 @@ O
   equals "and records nothing" "$(get_param /order-pool/dev/state/backend/last-release-id)" ""
 }
 told "deployed abc123" "IS running and healthy"
-told "kept" "nothing changed"
+told "kept" "that one still runs"
 told "went-back old1" "went back to old1"
 told "down" "BACKEND IS DOWN"
 told "busy" "still running on the instance"
@@ -117,7 +117,7 @@ deployable_world
 echo 'override() { [[ "$CALL" == "ssm send-command" ]] && exit 254; return 1; }' > "${FAKE_DIR}/override.sh"
 run backend/deploy-image.sh dev abc123
 fails "a command AWS refuses"
-contains "stops at once" "$OUTPUT" "nothing changed"
+contains "stops at once" "$OUTPUT" "that one still runs"
 lacks "without asking how it went" "$(calls)" "get-command-invocation"
 
 deployable_world
@@ -177,8 +177,8 @@ contains "runs that image" "$(cat "$COMPOSE")" "image: ${URI}:aaa"
 contains "on the app's own port, whatever PORT says" "$(cat "$COMPOSE")" 'PORT: "8000"'
 contains "a secret with \$, space and = is written as it is" "$(cat "$ENV_FILE")" 'JWT_TOKEN_SECRET=a$b c='
 equals "only root can read the settings" "$(ls -l "$ENV_FILE" | cut -c1-10)" "-rw-------"
-equals "the admins are seeded before the container is replaced" \
-  "$(calls | grep -oE 'seed-admins|up -d' | tr '\n' ' ')" "seed-admins up -d "
+equals "the indexes, then the admins, before the container is replaced" \
+  "$(calls | grep -oE 'build-indexes|seed-admins|up -d' | tr '\n' ' ')" "build-indexes seed-admins up -d "
 contains "it is written in the history" "$(cat "$HISTORY")" " aaa"
 equals "and its last line says so" "$(tail -n 1 <<<"$OUTPUT")" "RESULT: deployed aaa"
 equals "a copy of the settings is root's alone too" "$(ls -l "${APP_HOME}/last-good/.env" | cut -c1-10)" "-rw-------"
@@ -280,6 +280,13 @@ lacks "leaves the running container alone" "$(calls)" "up -d"
 contains "and says that" "$OUTPUT" "RESULT: kept"
 equals "its files too" "$(cat "$COMPOSE" "$ENV_FILE")" "$BEFORE"
 equals "and leaves no copy of the settings behind" "$([[ -e "${ENV_FILE}.new" ]] && echo left)" ""
+
+echo 'tool() { [[ "$*" != *build-indexes* ]]; }' > "${FAKE_DIR}/tools.sh"
+: > "${FAKE_DIR}/calls.log"
+on_instance ddd
+fails "a release whose indexes can't be built"
+contains "leaves the running release alone" "$OUTPUT" "RESULT: kept"
+lacks "and nothing runs after it" "$(calls)" "seed-admins"
 
 # The very first deploy has nothing to go back to.
 deployable_world

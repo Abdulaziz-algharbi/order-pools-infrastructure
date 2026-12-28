@@ -4,6 +4,7 @@ docker login --username AWS --password-stdin 111122223333.dkr.ecr.eu-north-1.ama
 docker pull -q 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:aaa
 docker logout 111122223333.dkr.ecr.eu-north-1.amazonaws.com
 aws[-] ssm get-parameters-by-path --path /order-pool/dev/backend/ --with-decryption --region eu-north-1 --query 'Parameters[]' --output json
+docker run --rm --env-file <world>/opt/order-pool-backend/shared/.env.new 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:aaa node dist/scripts/build-indexes.js
 docker run --rm --env-file <world>/opt/order-pool-backend/shared/.env.new 111122223333.dkr.ecr.eu-north-1.amazonaws.com/order-pool-dev-backend:aaa node dist/scripts/seed-admins.js
 docker compose -f <world>/opt/order-pool-backend/compose.yml up -d --remove-orphans
 curl -fsS --max-time 3 http://localhost:8000/ready

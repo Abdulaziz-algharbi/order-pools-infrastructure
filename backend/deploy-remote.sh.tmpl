@@ -4,7 +4,8 @@
 # before this is sent.
 #
 # Deploys one image of the backend: pulls it from ECR, writes its
-# settings from SSM Parameter Store, seeds the admins, and (re)starts the
+# settings from SSM Parameter Store, builds the database indexes, seeds the
+# admins, and (re)starts the
 # container with Docker Compose. A rollback is the same script with
 # IMAGE_TAG="previous": a rollback IS a deploy, of an image that already
 # ran here, so there is one way to start the backend, not two.
@@ -117,6 +118,13 @@ aws ssm get-parameters-by-path \
   --with-decryption --region "$AWS_REGION" \
   --query 'Parameters[]' --output json \
   | jq -r '.[] | "\(.Name | split("/") | last)=\(.Value)"' > "${ENV_FILE}.new"
+
+echo "--- Building the database indexes (only the missing ones) ---"
+# Some of them ARE business rules (one payout per pool, one account per
+# email). If one can't be built, for example over existing duplicates, the
+# deploy stops here and the running release stays. It never drops an
+# index: the running release may still use it. Also in a throwaway container.
+docker run --rm --env-file "${ENV_FILE}.new" "$IMAGE" node dist/scripts/build-indexes.js
 
 echo "--- Seeding the two predefined admin accounts (idempotent, check-and-create) ---"
 # order-pools-backend/scripts/seed-admins.ts does a findOne-then-create

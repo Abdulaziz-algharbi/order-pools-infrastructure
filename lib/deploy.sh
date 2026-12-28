@@ -57,7 +57,7 @@ run_on_instance() {
 # explain_failure — one sentence on what is running after a failed deploy.
 explain_failure() {
   case "$REMOTE_RESULT" in
-    kept) echo "It failed before the running backend was touched, so nothing changed." ;;
+    kept) echo "It failed before the running backend was touched: that one still runs." ;;
     deployed*) echo "In fact ${REMOTE_RESULT#deployed } IS running and healthy, but a step after that failed on the instance. Fix that and deploy again." ;;
     went-back*) echo "The backend went back to ${REMOTE_RESULT#went-back } (with its settings), which is healthy." ;;
     busy) echo "Another deploy or rollback is still running on the instance. Try again when it's done." ;;
