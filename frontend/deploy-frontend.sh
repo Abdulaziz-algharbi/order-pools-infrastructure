@@ -37,37 +37,38 @@ log_info "Building frontend from ${FRONTEND_REPO_PATH} (VITE_API_BASE_URL=https:
 DIST_DIR="${FRONTEND_REPO_PATH}/dist"
 [[ -f "${DIST_DIR}/index.html" ]] || die "Build did not produce dist/index.html — check the build output above."
 
-# --- Two-pass sync: long-cache everything except index.html -----------
-# Vite's build output uses content-hashed filenames (e.g.
-# assets/index-a1b2c3.js), so it's safe — correct, even — to cache those
-# forever: a code change always produces a NEW filename, never
-# overwrites an old one. index.html is the one file that must NEVER be
-# served stale, because it's the thing that references those hashed
-# filenames; caching it would mean visitors' browsers keep an old
-# index.html pointing at JS/CSS chunks this deploy's --delete just
-# removed from the bucket, i.e. a broken app until their cache expires.
-log_info "Syncing hashed assets to s3://${BUCKET_NAME} (long cache, --delete removes files from old builds)..."
-aws s3 sync "$DIST_DIR" "s3://${BUCKET_NAME}" \
-  --delete \
-  --exclude index.html \
-  --cache-control "public,max-age=31536000,immutable"
+# --- The order matters ------------------------------------------------
+# A visitor holds either the old index.html or the new one, and the files
+# it names must be there in both cases. So the new files go up first, then
+# index.html, and the old files are removed only once CloudFront has
+# stopped serving the old index.html. If this stops halfway, the site
+# works: with the old version or the new one. order-pools-app's own
+# deploy workflow does the same; change them together.
+#
+# Everything in assets/ has a hash of its content in its name
+# (index-a1b2c3.js), so it can be cached forever. index.html names those
+# files and must never be stale. The rest (favicon.svg) keeps its name when
+# it changes, so it's cached for an hour.
+BUCKET="s3://${BUCKET_NAME}"
+FOREVER="public,max-age=31536000,immutable"
+AN_HOUR="public,max-age=3600"
 
-log_info "Uploading index.html separately (no-cache — must always be revalidated)..."
-aws s3 cp "${DIST_DIR}/index.html" "s3://${BUCKET_NAME}/index.html" \
-  --cache-control "no-cache"
+log_info "Uploading the new files to ${BUCKET}, next to the old ones..."
+aws s3 sync "${DIST_DIR}/assets" "${BUCKET}/assets" --cache-control "$FOREVER"
+aws s3 sync "$DIST_DIR" "$BUCKET" --exclude "assets/*" --exclude index.html --cache-control "$AN_HOUR"
 
-# --- Invalidation --------------------------------------------------
-# `/*` counts as a single invalidation path for billing purposes
-# (CloudFront bills per path string requested, not per object actually
-# invalidated) — the first 1,000 paths/month are free, so a full-site
-# invalidation on every deploy costs, in practice, nothing for a
-# project at this scale.
-log_info "Creating a CloudFront invalidation (/*) on distribution ${DIST_ID}..."
+log_info "Switching to them (index.html)..."
+aws s3 cp "${DIST_DIR}/index.html" "${BUCKET}/index.html" --cache-control "no-cache"
+
+# `/*` is billed as one path, and the first 1,000 a month are free.
+log_info "Clearing CloudFront's copy (distribution ${DIST_ID})..."
 INVALIDATION_ID="$(aws cloudfront create-invalidation --distribution-id "$DIST_ID" --paths "/*" \
   --query 'Invalidation.Id' --output text)"
-
-log_info "Waiting for the invalidation to complete..."
 aws cloudfront wait invalidation-completed --distribution-id "$DIST_ID" --id "$INVALIDATION_ID"
+
+log_info "Removing the files of older builds..."
+aws s3 sync "${DIST_DIR}/assets" "${BUCKET}/assets" --delete --cache-control "$FOREVER"
+aws s3 sync "$DIST_DIR" "$BUCKET" --delete --exclude "assets/*" --exclude index.html --cache-control "$AN_HOUR"
 
 log_info "Deployment complete."
 log_info "Verify:  curl -sI https://${FRONTEND_DOMAIN}/ | head -n1"

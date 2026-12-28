@@ -41,6 +41,22 @@ run frontend/deploy-frontend.sh dev "$APP"
 succeeds "deploy-frontend.sh"
 all_answered "deploy-frontend.sh"
 matches_snapshot frontend-deploy
+equals "new files, then index.html, then the old ones go" \
+  "$(calls | grep -oE 's3 (sync|cp)|--delete|wait invalidation' | tr '\n' ' ')" \
+  "s3 sync s3 sync s3 cp wait invalidation s3 sync --delete s3 sync --delete "
+# Their own workflow does it too, in the app's repo (absent in CI).
+APP_WORKFLOW="${REPO}/../order-pools-app/.github/workflows/deploy.yml"
+steps() { # FILE — its S3 and CloudFront commands, one per line, in the same words
+  sed -e ':a' -e '/\\$/N' -e 's/\\\n *//' -e 'ta' "$1" | grep -vE '^[[:space:]]*#' \
+    | grep -oE 'aws (s3|cloudfront) .*' \
+    | sed -e 's/"//g' -e 's/)$//' -e 's/\${DIST_DIR}/dist/g; s/\$DIST_DIR/dist/g; s/\${BUCKET}/$BUCKET/g' \
+      -e 's/\$FOREVER/public,max-age=31536000,immutable/; s/\$AN_HOUR/public,max-age=3600/' -e "s/'//g"
+}
+if [[ -f "$APP_WORKFLOW" ]]; then
+  equals "the app's workflow takes the same steps" "$(steps "$APP_WORKFLOW")" "$(steps "${REPO}/frontend/deploy-frontend.sh")"
+else
+  echo "  skip  comparing with the app's workflow (not checked out here)"
+fi
 
 rm "${APP}/dist/index.html"
 : > "${FAKE_DIR}/calls.log"
