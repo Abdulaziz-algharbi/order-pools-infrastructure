@@ -1,6 +1,10 @@
 # Reusable workflow: the actual SSM deployment mechanics, called from
 # order-pools-backend's own workflow via
-#   uses: Abdulaziz-algharbi/order-pools-infrastructure/.github/workflows/deploy-backend.yml@main
+#   uses: Abdulaziz-algharbi/order-pools-infrastructure/.github/workflows/deploy-backend.yml@deploy-v1
+#
+# The caller names a tag, so a push here never changes how the backend is
+# deployed. After a change to what a deploy runs: tag it here (deploy-v2,
+# never moving an existing tag), push the tag, then change the caller to it.
 #
 # It runs backend/deploy-image.sh, the same script a deploy from a laptop
 # runs, so there is one way to get an image onto the instance. It does NOT
